@@ -151,6 +151,22 @@
             Already have an account? Log In
           </v-btn>
         </div>
+
+        <v-divider class="my-4" />
+
+        <!-- Mobile Play Store Link -->
+        <v-btn
+          block
+          outlined
+          color="teal darken-2"
+          class="rounded-lg font-weight-bold text-capitalize"
+          :href="playStoreUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <v-icon left small color="teal darken-2">mdi-google-play</v-icon>
+          Get it on Google Play
+        </v-btn>
       </div>
     </v-navigation-drawer>
 
@@ -202,7 +218,7 @@
                 </p>
 
                 <div
-                  class="d-flex flex-column flex-sm-row align-center justify-center justify-md-start gap-3 gap-sm-4 mb-8 mb-sm-12"
+                  class="d-flex flex-column flex-sm-row align-center justify-center justify-md-start gap-3 gap-sm-4 mb-4 mb-sm-6"
                 >
                   <v-btn
                     :large="!$vuetify.breakpoint.xs"
@@ -227,6 +243,22 @@
                   >
                     <v-icon left color="red">mdi-play-circle</v-icon>
                     Watch Demo
+                  </v-btn>
+                </div>
+
+                <!-- Google Play Button (hero) -->
+                <div class="d-flex justify-center justify-md-start mb-8 mb-sm-12">
+                  <v-btn
+                    outlined
+                    color="teal darken-2"
+                    class="rounded-xl px-5 px-sm-6 font-weight-bold text-capitalize hover-lift"
+                    :small="$vuetify.breakpoint.xs"
+                    :href="playStoreUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <v-icon left color="teal darken-2">mdi-google-play</v-icon>
+                    Get it on Google Play
                   </v-btn>
                 </div>
 
@@ -490,6 +522,10 @@
                   class="feature-card rounded-xl pa-6 pa-sm-8 h-100 transition-swing"
                   :class="{ 'elevation-8': hover, 'elevation-1': !hover }"
                   :style="hover ? 'transform: translateY(-8px)' : ''"
+                  :href="feature.link || undefined"
+                  :target="feature.link ? '_blank' : undefined"
+                  :rel="feature.link ? 'noopener noreferrer' : undefined"
+                  style="text-decoration: none"
                 >
                   <div
                     class="feature-icon-wrapper mb-4 mb-sm-6"
@@ -507,6 +543,14 @@
                   <p class="text-body-2 grey--text text--darken-1" style="line-height: 1.7">
                     {{ feature.desc }}
                   </p>
+                  <div
+                    v-if="feature.cta"
+                    class="mt-4 d-flex align-center teal--text font-weight-bold text-body-2"
+                  >
+                    <v-icon left small color="teal">mdi-google-play</v-icon>
+                    {{ feature.cta }}
+                    <v-icon right small color="teal">mdi-open-in-new</v-icon>
+                  </div>
                 </v-card>
               </v-hover>
             </v-col>
@@ -726,16 +770,6 @@
                   >
                     <v-chip label color="white" class="red--text font-weight-bold">{{ feature }}</v-chip>
                   </v-chip-group>
-                <!-- <v-list dense :dark="parseFloat(plan.price_kes) > 500" class="mb-6 mb-sm-8 transparent pa-0">
-                  <v-list-item
-                    v-for="feature in parseFeatures(plan.features)"
-                    :key="feature"
-                    class="px-0 mb-1 mb-sm-2"
-                  >
-                    <v-icon :color="parseFloat(plan.price_kes) > 500 ? 'green lighten-2' : 'green'" small class="mr-3">mdi-check-circle</v-icon>
-                    <span class="text-body-2" :class="parseFloat(plan.price_kes) > 500 ? 'red--text text--lighten-4' : 'grey--text text--darken-1'">{{ feature }}</span>
-                  </v-list-item>
-                </v-list> -->
                 <v-btn
                   block
                   :outlined="parseFloat(plan.price_kes) === 0"
@@ -772,17 +806,31 @@
               >
                 Join the growing community of Kenyan butchers who run smarter shops with MeatPro.
               </p>
-              <v-btn
-                :large="!$vuetify.breakpoint.xs"
-                :x-large="!$vuetify.breakpoint.xs && !$vuetify.breakpoint.sm"
-                color="white"
-                depressed
-                class="red--text rounded-xl px-6 px-sm-10 font-weight-bold text-capitalize elevation-4 hover-lift"
-                @click="navigateTo(isAuthenticated ? '/dashboard' : '/login')"
-              >
-                {{ isAuthenticated ? 'Open Dashboard' : 'Create Free Account' }}
-                <v-icon right>mdi-arrow-right</v-icon>
-              </v-btn>
+              <div class="d-flex flex-column flex-sm-row align-center justify-center gap-3 gap-sm-4">
+                <v-btn
+                  :large="!$vuetify.breakpoint.xs"
+                  :x-large="!$vuetify.breakpoint.xs && !$vuetify.breakpoint.sm"
+                  color="white"
+                  depressed
+                  class="red--text rounded-xl px-6 px-sm-10 font-weight-bold text-capitalize elevation-4 hover-lift"
+                  @click="navigateTo(isAuthenticated ? '/dashboard' : '/login')"
+                >
+                  {{ isAuthenticated ? 'Open Dashboard' : 'Create Free Account' }}
+                  <v-icon right>mdi-arrow-right</v-icon>
+                </v-btn>
+                <v-btn
+                  :large="!$vuetify.breakpoint.xs"
+                  outlined
+                  color="white"
+                  class="rounded-xl px-6 px-sm-8 font-weight-bold text-capitalize mt-2 mt-sm-0"
+                  :href="playStoreUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <v-icon left color="white">mdi-google-play</v-icon>
+                  Google Play
+                </v-btn>
+              </div>
             </v-col>
           </v-row>
         </v-container>
@@ -806,7 +854,7 @@
                 The modern management platform built specifically for Kenyan butcheries and meat
                 shops.
               </p>
-              <div class="d-flex justify-center justify-md-start">
+              <div class="d-flex justify-center justify-md-start mb-4">
                 <v-btn icon small color="grey lighten-1" class="mr-2" href="#" aria-label="Twitter">
                   <v-icon small>mdi-twitter</v-icon>
                 </v-btn>
@@ -824,6 +872,18 @@
                   <v-icon small>mdi-whatsapp</v-icon>
                 </v-btn>
               </div>
+              <v-btn
+                small
+                outlined
+                color="grey lighten-1"
+                class="rounded-lg text-capitalize font-weight-medium"
+                :href="playStoreUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <v-icon left small>mdi-google-play</v-icon>
+                Get it on Google Play
+              </v-btn>
             </v-col>
 
             <v-col
@@ -899,6 +959,10 @@ export default {
       statsAnimated: false,
       plans: [],
 
+      // Single source of truth for the Play Store link
+      playStoreUrl:
+        'https://play.google.com/store/apps/details?id=com.intec.meat&pcampaignid=web_share',
+
       navLinks: [
         { label: 'Features', to: null, section: 'features', action: () => this.scrollToSection('features') },
         { label: 'How It Works', to: null, section: 'howitworks', action: () => this.scrollToSection('howitworks') },
@@ -961,6 +1025,9 @@ export default {
           icon: 'mdi-cellphone-link',
           color: 'teal',
           bgClass: 'teal lighten-5',
+          // Google Play link attached to this feature card
+          link: 'https://play.google.com/store/apps/details?id=com.intec.meat&pcampaignid=web_share',
+          cta: 'Get it on Google Play',
         },
       ],
 
@@ -1012,7 +1079,7 @@ export default {
       footerLinks: [
         {
           title: 'Product',
-          links: ['Features', 'Pricing', 'Reports', 'Mobile App'],
+          links: ['Features', 'Pricing', 'Reports', 'Google Play'],
         },
         {
           title: 'Company',
@@ -1119,6 +1186,11 @@ export default {
         Features: () => this.scrollToSection('features'),
         Pricing: () => this.scrollToSection('pricing'),
         'Mobile App': () => this.navigateTo('/mobile'),
+        'Google Play': () =>
+          window.open(
+            'https://play.google.com/store/apps/details?id=com.intec.meat&pcampaignid=web_share',
+            '_blank'
+          ),
         About: () => this.navigateTo('/about'),
         Blog: () => this.navigateTo('/blog'),
         Careers: () => this.navigateTo('/careers'),
