@@ -1,4 +1,4 @@
-<<template>
+<template>
   <div class="auth-page">
     <!-- Ambient Background -->
     <div class="ambient-bg">
@@ -8,10 +8,52 @@
       <div class="noise-overlay"></div>
     </div>
 
-    <v-container class="fill-height d-flex align-center justify-center relative z-10">
+    <!-- ✅ AUTH BOOT LOADER -->
+    <div
+      v-if="!authReady"
+      class="d-flex flex-column align-center justify-center"
+      style="position: fixed; inset: 0; z-index: 50; background: #0a0a0f;"
+    >
+      <v-progress-circular indeterminate color="red darken-2" size="56" width="5" />
+      <div class="text-body-2 grey--text mt-4">Checking your session…</div>
+    </div>
+
+    <!-- ✅ AUTH WALL (no UID after ready) -->
+    <div
+      v-else-if="!uid"
+      class="d-flex align-center justify-center"
+      style="position: fixed; inset: 0; z-index: 50; background: #0a0a0f;"
+    >
+      <v-card class="glass-card rounded-3xl pa-8 text-center" max-width="420" elevation="0">
+        <v-avatar color="red darken-2" size="64" class="mb-4">
+          <v-icon color="white" size="32">mdi-lock</v-icon>
+        </v-avatar>
+        <h2 class="text-h5 font-weight-bold white--text mb-2">Sign in required</h2>
+        <p class="text-body-2 grey--text mb-6">
+          You must be signed in to set up your business.
+        </p>
+        <v-btn
+          block
+          large
+          color="red darken-2"
+          dark
+          class="rounded-xl text-capitalize font-weight-bold"
+          :to="`/login?redirect=${encodeURIComponent($route.fullPath)}`"
+        >
+          Go to Login
+          <v-icon right>mdi-arrow-right</v-icon>
+        </v-btn>
+      </v-card>
+    </div>
+
+    <!-- MAIN FORM (only when authenticated) -->
+    <v-container
+      v-else
+      class="fill-height d-flex align-center justify-center relative z-10"
+    >
       <v-row justify="center">
         <v-col cols="12" sm="8" md="6" lg="5">
-          
+
           <!-- Header -->
           <div class="text-center mb-8 logo-reveal">
             <div class="logo-glow mb-4 d-inline-block">
@@ -35,7 +77,7 @@
           <!-- Glass Card -->
           <v-card class="glass-card rounded-3xl overflow-hidden" elevation="0">
             <v-scroll-x-transition mode="out-in">
-              
+
               <!-- Step 1: Business -->
               <div v-if="step === 1" key="business" class="pa-6 pa-sm-8">
                 <div class="d-flex align-center mb-6">
@@ -59,6 +101,7 @@
                   class="modern-input rounded-xl mb-4"
                   prepend-inner-icon="mdi-storefront"
                   :rules="[v => !!v || 'Required']"
+                  :disabled="loading"
                 />
                 <v-text-field
                   v-model="business.owner_name"
@@ -71,6 +114,7 @@
                   class="modern-input rounded-xl mb-4"
                   prepend-inner-icon="mdi-account"
                   :rules="[v => !!v || 'Required']"
+                  :disabled="loading"
                 />
                 <v-text-field
                   v-model="business.phone"
@@ -83,6 +127,7 @@
                   class="modern-input rounded-xl mb-6"
                   prepend-inner-icon="mdi-phone"
                   :rules="[v => !!v || 'Required', v => /^254\d{9}$/.test(v) || 'Format: 254712345678']"
+                  :disabled="loading"
                 />
 
                 <v-btn
@@ -92,6 +137,7 @@
                   dark
                   class="rounded-xl text-capitalize font-weight-bold elevation-4 hover-lift"
                   :loading="loading"
+                  :disabled="!canCreateBusiness || loading"
                   @click="createBusiness"
                 >
                   Continue
@@ -122,6 +168,7 @@
                   class="modern-input rounded-xl mb-4"
                   prepend-inner-icon="mdi-source-branch"
                   :rules="[v => !!v || 'Required']"
+                  :disabled="loading"
                 />
                 <v-text-field
                   v-model="branch.location"
@@ -134,6 +181,7 @@
                   class="modern-input rounded-xl mb-6"
                   prepend-inner-icon="mdi-map-marker"
                   :rules="[v => !!v || 'Required']"
+                  :disabled="loading"
                 />
 
                 <v-row dense>
@@ -144,6 +192,7 @@
                       text
                       color="grey"
                       class="rounded-xl text-capitalize"
+                      :disabled="loading"
                       @click="step = 1"
                     >
                       Back
@@ -157,6 +206,7 @@
                       dark
                       class="rounded-xl text-capitalize font-weight-bold elevation-4 hover-lift"
                       :loading="loading"
+                      :disabled="!canCreateBranch || loading"
                       @click="createBranch"
                     >
                       Complete Setup
@@ -170,7 +220,14 @@
 
           <!-- Skip -->
           <div class="text-center mt-6">
-            <v-btn text small color="grey darken-1" class="text-capitalize rounded-lg" @click="skipSetup">
+            <v-btn
+              text
+              small
+              color="grey darken-1"
+              class="text-capitalize rounded-lg"
+              :disabled="loading"
+              @click="skipSetup"
+            >
               Skip for now
             </v-btn>
           </div>
@@ -179,9 +236,18 @@
     </v-container>
 
     <!-- Snackbar -->
-    <v-snackbar v-model="snackbar.show" :color="snackbar.color" :timeout="4000" bottom rounded="lg" class="mb-4">
+    <v-snackbar
+      v-model="snackbar.show"
+      :color="snackbar.color"
+      :timeout="4000"
+      bottom
+      rounded="lg"
+      class="mb-4"
+    >
       <div class="d-flex align-center">
-        <v-icon left small>{{ snackbar.color === 'success' ? 'mdi-check-circle' : 'mdi-alert-circle' }}</v-icon>
+        <v-icon left small>
+          {{ snackbar.color === 'success' ? 'mdi-check-circle' : 'mdi-alert-circle' }}
+        </v-icon>
         {{ snackbar.text }}
       </div>
     </v-snackbar>
@@ -194,18 +260,41 @@ import api from '../services/api'
 export default {
   layout: 'public',
   name: 'Setup',
-  
+
   data() {
     return {
+      // ✅ Auth state
+      authReady: false,       // true once onAuthStateChanged has fired
+      uid: null,              // current Firebase UID (reactive)
+      // ── Existing state ───────────────────────────────────────
       step: 1,
       loading: false,
-      uid: null,
       business: { name: '', owner_name: '', phone: '' },
       branch: { name: '', location: '' },
       createdBusinessId: null,
       snackbar: { show: false, text: '', color: 'success' },
-      authUnsubscribe: null
+      authUnsubscribe: null,
     }
+  },
+
+  computed: {
+    // ✅ Submit guards — buttons stay disabled until form + uid are ready
+    canCreateBusiness() {
+      return (
+        !!this.uid &&
+        !!this.business.name &&
+        !!this.business.owner_name &&
+        /^254\d{9}$/.test(this.business.phone)
+      )
+    },
+    canCreateBranch() {
+      return (
+        !!this.uid &&
+        !!this.createdBusinessId &&
+        !!this.branch.name &&
+        !!this.branch.location
+      )
+    },
   },
 
   methods: {
@@ -213,74 +302,182 @@ export default {
       this.snackbar = { show: true, text, color }
     },
 
+    // ═════════════════════════════════════════════════════════════
+    // ✅ createBusiness — guarded against null uid, double-click,
+    //    and duplicate submission
+    // ═════════════════════════════════════════════════════════════
     async createBusiness() {
+      // Guard 1: must be authenticated
+      if (!this.uid) {
+        this.showSnackbar('Please sign in first', 'error')
+        this.$router.replace({
+          path: '/login',
+          query: { redirect: this.$route.fullPath },
+        })
+        return
+      }
+      // Guard 2: no double-submit
+      if (this.loading) return
+      // Guard 3: field validation
       if (!this.business.name || !this.business.owner_name || !this.business.phone) {
         this.showSnackbar('Please fill all fields', 'warning')
         return
       }
+      if (!/^254\d{9}$/.test(this.business.phone)) {
+        this.showSnackbar('Phone must be in format 254712345678', 'warning')
+        return
+      }
+
       this.loading = true
       try {
+        // NOTE: In production, remove `firebase_uid` from the body.
+        // The backend should derive it from the Authorization header.
+        // It's kept here only because your current backend expects it.
         const { data } = await api.post('/businesses', {
-          ...this.business,
-          firebase_uid: this.uid
+          name: this.business.name,
+          owner_name: this.business.owner_name,
+          phone: this.business.phone,
+          firebase_uid: this.uid,
         })
-        this.createdBusinessId = data.data.id
+        this.createdBusinessId = data?.data?.id || data?.id || null
+        if (!this.createdBusinessId) {
+          throw new Error('Backend did not return a business id')
+        }
         this.showSnackbar('Business created!')
         this.step = 2
       } catch (error) {
-        this.showSnackbar(error.response?.data?.message || 'Failed to create business', 'error')
+        console.error('createBusiness failed:', error)
+        const msg =
+          error.response?.data?.message ||
+          error.response?.data?.error ||
+          error.message ||
+          'Failed to create business'
+        this.showSnackbar(msg, 'error')
       } finally {
         this.loading = false
       }
     },
 
+    // ═════════════════════════════════════════════════════════════
+    // ✅ createBranch — same guards + requires a createdBusinessId
+    // ═════════════════════════════════════════════════════════════
     async createBranch() {
+      if (!this.uid) {
+        this.showSnackbar('Please sign in first', 'error')
+        this.$router.replace({
+          path: '/login',
+          query: { redirect: this.$route.fullPath },
+        })
+        return
+      }
+      if (this.loading) return
+      if (!this.createdBusinessId) {
+        this.showSnackbar('Business not created yet — go back to step 1', 'error')
+        this.step = 1
+        return
+      }
       if (!this.branch.name || !this.branch.location) {
         this.showSnackbar('Please fill all fields', 'warning')
         return
       }
+
       this.loading = true
       try {
         await api.post('/branches', {
           business_id: this.createdBusinessId,
           name: this.branch.name,
           location: this.branch.location,
-          firebase_uid: this.uid
+          firebase_uid: this.uid,
         })
-        this.showSnackbar('Setup complete! Redirecting...')
+        this.showSnackbar('Setup complete! Redirecting…')
         setTimeout(() => this.$router.push('/dashboard'), 1200)
       } catch (error) {
-        this.showSnackbar(error.response?.data?.message || 'Failed to create branch', 'error')
+        console.error('createBranch failed:', error)
+        const msg =
+          error.response?.data?.message ||
+          error.response?.data?.error ||
+          error.message ||
+          'Failed to create branch'
+        this.showSnackbar(msg, 'error')
       } finally {
         this.loading = false
       }
     },
 
     skipSetup() {
+      if (this.loading) return
+      if (!this.uid) {
+        this.$router.replace({
+          path: '/login',
+          query: { redirect: this.$route.fullPath },
+        })
+        return
+      }
       this.$router.push('/dashboard')
-    }
+    },
+
+    // ═════════════════════════════════════════════════════════════
+    // ✅ Profile check — if user already has a business, bounce
+    //    them to the dashboard so they can't create a duplicate.
+    // ═════════════════════════════════════════════════════════════
+    async checkExistingBusiness(uid) {
+      try {
+        const { data } = await api.get(`/users/${uid}/profile`)
+        if (data?.business_id) {
+          this.$router.replace('/dashboard')
+          return true
+        }
+        // If the backend also returns a business object, we can pre-fill
+        // nothing — just let the user proceed with setup.
+        return false
+      } catch (e) {
+        // Fail-open: 404 means "no profile yet" — let setup proceed.
+        // Other errors: log, but don't block setup unless you want to.
+        if (e.response?.status === 404) {
+          return false
+        }
+        console.warn('Profile check failed:', e.message)
+        // ✅ Surface the error instead of swallowing it silently
+        this.showSnackbar('Could not verify your profile — proceeding anyway', 'warning')
+        return false
+      }
+    },
   },
 
   mounted() {
-    this.authUnsubscribe = this.$fire.auth.onAuthStateChanged(user => {
+    // ✅ Boot auth listener first; do NOT render form until it fires.
+    this.authUnsubscribe = this.$fire.auth.onAuthStateChanged(async (user) => {
       if (!user) {
-        this.$router.push('/login')
-      } else {
-        this.uid = user.uid
-        api.get(`/users/${user.uid}/profile`)
-          .then(({ data }) => {
-            if (data.business_id) this.$router.push('/dashboard')
-          })
-          .catch(() => {})
+        this.authReady = true
+        this.uid = null
+        this.$router.replace({
+          path: '/login',
+          query: { redirect: this.$route.fullPath },
+        })
+        return
       }
+
+      // Populate reactive auth state
+      this.uid = user.uid
+      localStorage.setItem('firebase_uid', user.uid)
+      if (user.displayName) localStorage.setItem('user_name', user.displayName)
+      if (user.email) localStorage.setItem('user_email', user.email)
+
+      // ✅ If they already have a business, redirect to dashboard
+      const alreadyDone = await this.checkExistingBusiness(user.uid)
+
+      // Only flip authReady after the profile check resolves — this keeps
+      // the loader on screen until we know whether to show the form.
+      if (!alreadyDone) this.authReady = true
     })
   },
 
   beforeDestroy() {
     if (this.authUnsubscribe) {
       this.authUnsubscribe()
+      this.authUnsubscribe = null
     }
-  }
+  },
 }
 </script>
 
@@ -353,7 +550,7 @@ export default {
   background: rgba(20, 20, 30, 0.6) !important;
   backdrop-filter: blur(24px);
   border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5),
               0 0 0 1px rgba(255, 255, 255, 0.02) inset;
 }
 
@@ -465,7 +662,7 @@ export default {
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.hover-lift:hover {
+.hover-lift:hover:not(.v-btn--disabled) {
   transform: translateY(-2px);
   box-shadow: 0 10px 30px rgba(211, 47, 47, 0.4) !important;
 }
