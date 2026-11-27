@@ -1,4 +1,4 @@
-  <template>
+<template>
   <div class="d-flex bg-grey-lighten-4 dashboard-root" style="min-height: 100vh;">
     <!-- Desktop Sidebar -->
     <v-navigation-drawer
@@ -207,6 +207,29 @@
       </div>
 
       <v-container :fluid="nav_bars" class="px-4 px-sm-6 pt-2 pt-sm-4 pb-8">
+        <!-- Auth guard banner -->
+        <v-slide-y-transition>
+          <v-alert
+            v-if="!isAuthenticated"
+            dense
+            type="warning"
+            class="mb-4 mb-sm-6 rounded-xl"
+            text
+            border="left"
+            colored-border
+            elevation="2"
+          >
+            <div class="d-flex align-center flex-wrap">
+              <v-icon color="warning" small class="mr-2">mdi-account-alert</v-icon>
+              <span class="text-body-2 mr-2">You're not signed in. Please sign in to access your dashboard.</span>
+              <v-spacer />
+              <v-btn small text color="warning darken-1" class="text-capitalize font-weight-bold" to="/login">
+                Sign In
+              </v-btn>
+            </div>
+          </v-alert>
+        </v-slide-y-transition>
+
         <!-- SUBSCRIPTION BANNER -->
         <v-slide-y-transition>
           <v-alert
@@ -302,7 +325,7 @@
           </v-alert>
         </v-slide-y-transition>
 
-        <!-- Branch Selector Bar (owner with 2+ branches) -->
+        <!-- Branch Selector Bar -->
         <v-row v-if="canSwitchBranches" dense class="mb-2 reveal-card">
           <v-col cols="12">
             <v-card class="rounded-xl pa-3 d-flex align-center" elevation="1" outlined>
@@ -851,7 +874,7 @@
       </v-container>
     </v-main>
 
-    <!-- Mobile Navigation -->
+    <!-- ✅ Mobile Navigation — Profile replaces Exit -->
     <v-bottom-navigation
       v-if="nav_bars"
       v-model="bottomNav"
@@ -861,12 +884,13 @@
       class="elevation-8 bottom-nav-modern"
       style="z-index: 100"
     >
-      <v-btn to="/dashboard">
+      <v-btn :value="0" to="/dashboard">
         <span>Home</span>
         <v-icon>mdi-home</v-icon>
       </v-btn>
 
       <v-btn
+        :value="1"
         @click="handleCloseDayClick"
         class="close-nav-btn"
         :disabled="dateAlreadyEntered && !isConsolidated && subActive"
@@ -881,14 +905,14 @@
         ></v-badge>
       </v-btn>
 
-      <v-btn to="/reports">
+      <v-btn :value="2" to="/reports">
         <span>Reports</span>
         <v-icon>mdi-chart-line</v-icon>
       </v-btn>
 
-      <v-btn @click="logout">
-        <span>Exit</span>
-        <v-icon>mdi-logout</v-icon>
+      <v-btn :value="3" to="/profile">
+        <span>Profile</span>
+        <v-icon>mdi-account-circle</v-icon>
       </v-btn>
     </v-bottom-navigation>
 
@@ -1321,7 +1345,6 @@
                   </v-col>
                 </v-row>
 
-                <!-- Variance Alert -->
                 <v-alert
                   v-if="Math.abs(expectedRevenue - actualRevenue) > 1"
                   dense
@@ -1617,6 +1640,18 @@
       </v-card>
     </v-dialog>
 
+    <!-- Dynamic subscription/branch status dialog -->
+    <SubscriptionWelcomeDialog
+      v-model="showStatusDialog"
+      :subscription="subData"
+      :branch-count="branches.length"
+      :branch-limit="branchLimit"
+      :business-name="shopName"
+      :scenario="statusScenario"
+      @primary="handleStatusPrimary"
+      @secondary="handleStatusSecondary"
+    />
+
     <!-- Snackbar -->
     <v-snackbar
       v-model="snackbar.show"
@@ -1656,26 +1691,26 @@
 import moment from 'moment'
 import numeral from 'numeral'
 import apiClient from '../services/api'
+import SubscriptionWelcomeDialog from '../components/SubscriptionWelcomeDialog.vue'
 
 export default {
   name: 'Dashboard',
 
+  components: { SubscriptionWelcomeDialog },
+
   data() {
     return {
-      total_expenses: 0,
-      total_expenses7: 0,
-      total_expenses30: 0,
-      // ── Subscription Gate ───────────────────────────────────────
+      uid: null,
+      authReady: false,
+      authUnsubscribe: null,
       subLoading: true,
       subActive: false,
       subData: null,
       userProfile: null,
       planTier: 'free',
-      // ── Role ───────────────────────────────────────────────────
       role: null,
       isOwner: false,
       accessibleBranchIds: [],
-      // ── Existing Data ───────────────────────────────────────────
       proStatus: false,
       branches: [],
       isConsolidated: false,
@@ -1699,19 +1734,16 @@ export default {
       selectedBranch: null,
       dialogDateMenu: false,
       mobileDatePicker: false,
-
       stats: {
-        last: { revenue: 0, cost: 0, margin: 0 },
-        week: { revenue: 0, cost: 0, margin: 0 },
-        month: { revenue: 0, cost: 0, margin: 0 },
+        last:  { revenue: 0, actualRevenue: 0, cost: 0, cogs: 0, expenses: 0, margin: 0 },
+        week:  { revenue: 0, actualRevenue: 0, cost: 0, cogs: 0, expenses: 0, margin: 0 },
+        month: { revenue: 0, actualRevenue: 0, cost: 0, cogs: 0, expenses: 0, margin: 0 },
       },
       todayStats: {
-        revenue: 0,
-        profit: 0,
-        marginPct: 0,
-        wasteKg: 0,
-        mpesa: 0,
-        cash: 0,
+        revenue: 0, actualRevenue: 0, revenueVariance: 0,
+        profit: 0, expectedProfit: 0, marginPct: 0, wasteKg: 0,
+        mpesa: 0, cash: 0, paymentCash: 0, paymentMpesa: 0,
+        totalExpenses: 0, cogs: 0,
       },
       weekTrend: { revenue: 0 },
       form: {
@@ -1727,8 +1759,6 @@ export default {
       },
       expenseForm: { title: '', amount: '' },
       todayExpenses: [],
-      sevenExpenses: [],
-      thirtyExpenses: [],
       expenseTypes: ['rent', 'shopping', 'gas', 'labour', 'charcoal', 'electricity', 'other'],
       headers: [
         { text: 'Date', value: 'date', width: '120' },
@@ -1741,10 +1771,10 @@ export default {
       ],
       recentEntries: [],
       snackbar: { show: false, text: '', color: 'success' },
-      authUnsubscribe: null,
       mpesaReceipt: null,
       subscription: null,
-      PaymentStatus: null,
+      showStatusDialog: false,
+      statusScenario: 'active',
       menuItems: [
         { title: 'Dashboard', icon: 'mdi-view-dashboard', to: '/dashboard' },
         { title: 'Reports', icon: 'mdi-chart-line', to: '/reports' },
@@ -1754,38 +1784,24 @@ export default {
   },
 
   computed: {
-    userName() {
-      return this.user?.displayName || this.userProfile?.name || 'Manager'
-    },
-    userInitials() {
-      return this.userName.substring(0, 2).toUpperCase()
-    },
-    canRecordDaily() {
-      return this.subActive === true
-    },
-
-    // ── Role + Plan gated capabilities ─────────────────────────
-    // Owner on ANY active plan can reach /setupbranch (limit enforced by backend)
-    canManageBranches() {
-      return this.isOwner && this.subActive
-    },
-
-    // Show the branch switcher only when the owner has 2+ branches
-    canSwitchBranches() {
-      return this.canManageBranches && this.branches.length > 1
-    },
-
-    // Legacy alias for template buttons
-    canUseMultiBranch() {
-      return this.canManageBranches
-    },
-
+    isAuthenticated() { return !!this.uid },
+    userName() { return this.user?.displayName || this.userProfile?.name || 'Manager' },
+    userInitials() { return this.userName.substring(0, 2).toUpperCase() },
+    canRecordDaily() { return this.subActive === true },
+    canManageBranches() { return this.isOwner && this.subActive },
+    canSwitchBranches() { return this.canManageBranches && this.branches.length > 1 },
+    canUseMultiBranch() { return this.canManageBranches },
     canViewAdvancedReports() {
       return this.subActive && (this.planTier === 'business' || this.planTier === 'pro')
     },
     planDisplayName() {
       const map = { starter: 'Starter', business: 'Business', pro: 'Professional', free: 'Free' }
       return map[this.planTier] || 'Free'
+    },
+    branchLimit() {
+      if (this.planTier === 'pro') return 999
+      if (this.planTier === 'business') return 10
+      return 1
     },
     branchSelectItems() {
       if (!this.branches || this.branches.length === 0) return []
@@ -1806,18 +1822,10 @@ export default {
       }
       return this.headers
     },
-    formattedToday() {
-      return moment().format('dddd, MMM D')
-    },
-    formattedSelectedDate() {
-      return moment(this.searchDate2).format('dddd, MMM D, YYYY')
-    },
-    isToday() {
-      return this.searchDate2 === moment().format('YYYY-MM-DD')
-    },
-    yesterday() {
-      return moment().subtract(1, 'day').format('YYYY-MM-DD')
-    },
+    formattedToday() { return moment().format('dddd, MMM D') },
+    formattedSelectedDate() { return moment(this.searchDate2).format('dddd, MMM D, YYYY') },
+    isToday() { return this.searchDate2 === moment().format('YYYY-MM-DD') },
+    yesterday() { return moment().subtract(1, 'day').format('YYYY-MM-DD') },
     volumeSold() {
       const open = parseFloat(this.form.opening_stock_kg) || 0
       const supply = parseFloat(this.form.supply_kg) || 0
@@ -1825,17 +1833,9 @@ export default {
       const close = parseFloat(this.form.closing_stock_kg) || 0
       return Math.max(0, open + supply - waste - close)
     },
-    expectedRevenue() {
-      return this.volumeSold * (parseFloat(this.form.selling_price_per_kg) || 0)
-    },
-    expectedCost() {
-      return this.volumeSold * (parseFloat(this.form.cost_per_kg) || 0)
-    },
-    expectedProfit() {
-      return this.expectedRevenue - this.todayExpenseTotal
-    },
-
-    // ── Actual Revenue & Actual Price / kg ─────────────────────
+    expectedRevenue() { return this.volumeSold * (parseFloat(this.form.selling_price_per_kg) || 0) },
+    expectedCost() { return this.volumeSold * (parseFloat(this.form.cost_per_kg) || 0) },
+    expectedProfit() { return this.expectedRevenue - this.todayExpenseTotal },
     actualRevenue() {
       return (parseFloat(this.form.payment_cash) || 0) + (parseFloat(this.form.payment_mpesa) || 0)
     },
@@ -1850,13 +1850,9 @@ export default {
       return actual - target
     },
     priceDeltaText() {
-      if (!this.volumeSold || !this.form.selling_price_per_kg) {
-        return 'Enter volume & target price'
-      }
+      if (!this.volumeSold || !this.form.selling_price_per_kg) return 'Enter volume & target price'
       const d = this.priceDelta
-      if (Math.abs(d) < 0.5) {
-        return `On target (KES ${parseFloat(this.form.selling_price_per_kg).toFixed(2)})`
-      }
+      if (Math.abs(d) < 0.5) return `On target (KES ${parseFloat(this.form.selling_price_per_kg).toFixed(2)})`
       if (d > 0) return `+KES ${d.toFixed(2)} above target`
       return `−KES ${Math.abs(d).toFixed(2)} below target`
     },
@@ -1866,7 +1862,6 @@ export default {
       if (Math.abs(d) < 0.5) return 'green--text text--darken-2'
       return d > 0 ? 'green--text text--darken-2' : 'red--text text--darken-2'
     },
-
     todayExpenseTotal() {
       return this.todayExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)
     },
@@ -1875,9 +1870,7 @@ export default {
       if (!total) return 0
       return (((parseFloat(this.form.waste_kg) || 0) / total) * 100).toFixed(1)
     },
-    wasteAlert() {
-      return parseFloat(this.wastePct) > 5
-    },
+    wasteAlert() { return parseFloat(this.wastePct) > 5 },
     showMissedEntryAlert() {
       if (this.isConsolidated) return false
       const yesterday = moment().subtract(1, 'day').format('YYYY-MM-DD')
@@ -1890,37 +1883,33 @@ export default {
       if (this.isConsolidated) return false
       return this.recentEntries.some((e) => e.date === this.searchDate2)
     },
-
-    // ── Form Validation ────────────────────────────────────────
     formValid() {
       const has = (v) => v !== '' && v !== null && v !== undefined && !isNaN(parseFloat(v))
-
-      const opening = has(this.form.opening_stock_kg)
-      const supply  = has(this.form.supply_kg)
-      const waste   = has(this.form.waste_kg)
-      const closing = has(this.form.closing_stock_kg)
-      const cost    = has(this.form.cost_per_kg)
-      const target  = has(this.form.selling_price_per_kg)
-      const cash    = has(this.form.payment_cash)
-      const mpesa   = has(this.form.payment_mpesa)
-
-      const volumeOk = this.volumeSold >= 0
-
-      return opening && supply && waste && closing && cost && target && cash && mpesa && volumeOk
+      return (
+        has(this.form.opening_stock_kg) &&
+        has(this.form.supply_kg) &&
+        has(this.form.waste_kg) &&
+        has(this.form.closing_stock_kg) &&
+        has(this.form.cost_per_kg) &&
+        has(this.form.selling_price_per_kg) &&
+        has(this.form.payment_cash) &&
+        has(this.form.payment_mpesa) &&
+        this.volumeSold >= 0
+      )
     },
     formValidationMessage() {
       if (this.formValid) return ''
       const has = (v) => v !== '' && v !== null && v !== undefined && !isNaN(parseFloat(v))
       const missing = []
       if (!has(this.form.opening_stock_kg)) missing.push('Opening Stock')
-      if (!has(this.form.supply_kg))        missing.push('Supply')
-      if (!has(this.form.waste_kg))         missing.push('Waste')
+      if (!has(this.form.supply_kg)) missing.push('Supply')
+      if (!has(this.form.waste_kg)) missing.push('Waste')
       if (!has(this.form.closing_stock_kg)) missing.push('Closing Stock')
-      if (!has(this.form.cost_per_kg))      missing.push('Cost per kg')
+      if (!has(this.form.cost_per_kg)) missing.push('Cost per kg')
       if (!has(this.form.selling_price_per_kg)) missing.push('Target Price')
-      if (!has(this.form.payment_cash))     missing.push('Cash Payment')
-      if (!has(this.form.payment_mpesa))    missing.push('M-Pesa Payment')
-      if (this.volumeSold < 0)              missing.push('Valid volume')
+      if (!has(this.form.payment_cash)) missing.push('Cash Payment')
+      if (!has(this.form.payment_mpesa)) missing.push('M-Pesa Payment')
+      if (this.volumeSold < 0) missing.push('Valid volume')
       return 'Required: ' + missing.join(', ')
     },
     dateAlreadyEntered() {
@@ -1928,27 +1917,19 @@ export default {
       if (!this.searchDate2) return false
       return this.recentEntries.some((e) => e.date === this.searchDate2)
     },
-
-    // ── Hard lock: any date with an entry is read-only ─────────
     formReadOnly() {
       if (this.isConsolidated) return true
       if (!this.searchDate2) return false
       return this.recentEntries.some((e) => e.date === this.searchDate2)
     },
-
     mpesaPct() {
       const total = this.todayStats.mpesa + this.todayStats.cash
       return total ? Math.round((this.todayStats.mpesa / total) * 100) : 50
     },
-    cashPct() {
-      return 100 - this.mpesaPct
-    },
+    cashPct() { return 100 - this.mpesaPct },
     avgDailyRevenue() {
       if (!this.recentEntries.length) return 0
-      const total = this.recentEntries.reduce((sum, e) => {
-        const actual = parseFloat(e.actual_revenue) || 0
-        return sum + actual
-      }, 0)
+      const total = this.recentEntries.reduce((sum, e) => sum + (parseFloat(e.actual_revenue) || 0), 0)
       return total / this.recentEntries.length
     },
     filteredEntries() {
@@ -1964,8 +1945,6 @@ export default {
         (e.branch_name && e.branch_name.toLowerCase().includes(q))
       )
     },
-
-    // ── Close Button Computed Properties ─────────────────────
     getCloseButtonText() {
       if (!this.subActive) return 'Locked'
       if (this.isConsolidated) return 'Select Branch'
@@ -2011,24 +1990,17 @@ export default {
       return 'Record stock, sales & expenses to lock in your daily numbers'
     },
     getActionSubtitleColor() {
-      if (!this.subActive || this.isConsolidated || this.dateAlreadyEntered) {
-        return 'grey--text'
-      }
+      if (!this.subActive || this.isConsolidated || this.dateAlreadyEntered) return 'grey--text'
       return 'red--text text--lighten-4'
     },
-
     kpiCards() {
       const totalPayments = (this.todayStats.mpesa || 0) + (this.todayStats.cash || 0)
       const expectedRevenue = this.todayStats.revenue || 0
       const actualRevenue = this.todayStats.actualRevenue || totalPayments
-      const revenueVariance = this.todayStats.revenueVariance || (expectedRevenue - actualRevenue)
-      const hasVariance = Math.abs(revenueVariance) > 1 && expectedRevenue > 0
-
-      const todayExpenses = this.todayStats?.totalExpenses || this.total_expenses || 0
+      const todayExpenses = this.todayStats?.totalExpenses || 0
       const cogs = this.todayStats?.cogs || this.expectedCost || 0
       const netProfit = actualRevenue - todayExpenses
       const marginPct = actualRevenue > 0 ? ((netProfit / actualRevenue) * 100).toFixed(1) : 0
-
       return [
         {
           label: 'Revenue',
@@ -2040,7 +2012,6 @@ export default {
           bgClass: 'white',
           labelColor: 'grey--text',
           valueColor: 'grey--text text--darken-3',
-          fullWidth: false,
         },
         {
           label: 'COGS (Meat)',
@@ -2052,7 +2023,6 @@ export default {
           bgClass: 'white',
           labelColor: 'grey--text',
           valueColor: 'grey--text text--darken-2',
-          fullWidth: false,
         },
         {
           label: 'Operating Expenses',
@@ -2064,7 +2034,6 @@ export default {
           bgClass: 'white',
           labelColor: 'grey--text',
           valueColor: 'orange--text text--darken-2',
-          fullWidth: false,
         },
         {
           label: 'Net Profit',
@@ -2076,30 +2045,8 @@ export default {
           bgClass: 'white',
           labelColor: 'grey--text',
           valueColor: netProfit >= 0 ? 'green--text text--darken-2' : 'red--text',
-          fullWidth: false,
         },
       ]
-    },
-
-    profitBreakdown() {
-      const revenue = this.todayStats.actualRevenue ||
-        (this.todayStats.mpesa || 0) + (this.todayStats.cash || 0) ||
-        this.todayStats.revenue || 0
-      const cogs = this.todayStats?.cogs || this.expectedCost || 0
-      const expenses = this.todayStats?.totalExpenses || this.total_expenses || 0
-      const netProfit = revenue - expenses
-      const grossProfit = revenue - cogs
-
-      return {
-        revenue,
-        cogs,
-        expenses,
-        grossProfit,
-        netProfit,
-        cogsPct: revenue > 0 ? ((cogs / revenue) * 100).toFixed(1) : 0,
-        expensesPct: revenue > 0 ? ((expenses / revenue) * 100).toFixed(1) : 0,
-        netMarginPct: revenue > 0 ? ((netProfit / revenue) * 100).toFixed(1) : 0,
-      }
     },
     performanceRows() {
       return [
@@ -2109,7 +2056,6 @@ export default {
           iconColor: 'grey',
           revenue: this.stats.last.actualRevenue || this.stats.last.revenue,
           cost: this.stats.last.cost,
-          cogs: this.stats.last.cogs,
           margin: this.stats.last.margin,
         },
         {
@@ -2118,7 +2064,6 @@ export default {
           iconColor: 'blue',
           revenue: this.stats.week.actualRevenue || this.stats.week.revenue,
           cost: this.stats.week.cost,
-          cogs: this.stats.week.cogs,
           margin: this.stats.week.margin,
         },
         {
@@ -2127,33 +2072,22 @@ export default {
           iconColor: 'red',
           revenue: this.stats.month.actualRevenue || this.stats.month.revenue,
           cost: this.stats.month.cost,
-          cogs: this.stats.month.cogs,
           margin: this.stats.month.margin,
         },
       ]
     },
-
-    // ── Confirm Dialog Rows with kg breakdown ──────────────────
     confirmRows() {
       const targetPrice = parseFloat(this.form.selling_price_per_kg) || 0
       const actualRate = parseFloat(this.actualPricePerKg) || 0
       const costPerKg = parseFloat(this.form.cost_per_kg) || 0
       const vol = this.volumeSold
       const expenseCount = this.todayExpenses.length
-
       return [
-        {
-          label: 'Volume Sold',
-          value: `${vol} kg`,
-          breakdown: '',
-          class: 'grey--text text--darken-2',
-        },
+        { label: 'Volume Sold', value: `${vol} kg`, breakdown: '', class: 'grey--text text--darken-2' },
         {
           label: 'Expected Revenue',
           value: this.formatNumber(this.expectedRevenue),
-          breakdown: vol && targetPrice
-            ? `${vol} kg × KES ${targetPrice.toFixed(2)}/kg`
-            : '',
+          breakdown: vol && targetPrice ? `${vol} kg × KES ${targetPrice.toFixed(2)}/kg` : '',
           class: 'grey--text text--darken-2',
         },
         {
@@ -2171,25 +2105,19 @@ export default {
         {
           label: 'Actual Price / kg',
           value: `KES ${this.actualPricePerKg}`,
-          breakdown: vol
-            ? `Revenue ÷ Volume (${this.formatNumber(this.actualRevenue)} ÷ ${vol} kg)`
-            : '',
+          breakdown: vol ? `Revenue ÷ Volume (${this.formatNumber(this.actualRevenue)} ÷ ${vol} kg)` : '',
           class: 'blue--text text--darken-2',
         },
         {
           label: 'Cost of Goods',
           value: this.formatNumber(this.expectedCost),
-          breakdown: vol && costPerKg
-            ? `${vol} kg × KES ${costPerKg.toFixed(2)}/kg`
-            : '',
+          breakdown: vol && costPerKg ? `${vol} kg × KES ${costPerKg.toFixed(2)}/kg` : '',
           class: 'grey--text text--darken-2',
         },
         {
           label: 'Expenses',
           value: this.formatNumber(this.todayExpenseTotal),
-          breakdown: expenseCount
-            ? `${expenseCount} item${expenseCount !== 1 ? 's' : ''}`
-            : 'No expenses',
+          breakdown: expenseCount ? `${expenseCount} item${expenseCount !== 1 ? 's' : ''}` : 'No expenses',
           class: 'grey--text text--darken-2',
         },
         {
@@ -2203,41 +2131,76 @@ export default {
   },
 
   methods: {
+    // ── Auth ─────────────────────────────────────────────
+    getUid() {
+      return (
+        this.user?.uid ||
+        this.uid ||
+        localStorage.getItem('firebase_uid') ||
+        sessionStorage.getItem('firebase_uid') ||
+        null
+      )
+    },
+    async logout() {
+      try {
+        localStorage.removeItem('firebase_uid')
+        localStorage.removeItem('user_name')
+        localStorage.removeItem('user_email')
+        localStorage.removeItem('token')
+        sessionStorage.removeItem('firebase_uid')
+        this.uid = null
+        this.user = null
+        if (this.$fire?.auth?.signOut) await this.$fire.auth.signOut()
+        await this.$router.replace('/login')
+      } catch (e) {
+        console.error('Logout error:', e)
+        this.showSnackbar('Logout failed', 'error')
+      }
+    },
+
+    // ── Formatters ───────────────────────────────────────
+    formatNumber(val) { return numeral(val || 0).format('0,0') },
+    formatDateShort(date) { return moment(date).format('MMM D, YYYY') },
+    formatDay(date) { return moment(date).format('D') },
+    formatDayName(date) { return moment(date).format('dddd') },
+    dateColor(date) {
+      const day = moment(date).day()
+      return day === 0 || day === 6 ? 'red lighten-4' : 'grey lighten-3'
+    },
+
+    // ── Subscription ─────────────────────────────────────
     async checkSubscription() {
+      const currentUid = this.getUid()
+      if (!currentUid) {
+        this.subActive = false
+        this.planTier = 'free'
+        this.proStatus = false
+        this.subLoading = false
+        return
+      }
       this.subLoading = true
       try {
-        if (!this.user?.uid) {
-          this.subActive = false
-          this.planTier = 'free'
-          this.proStatus = false
-          return
-        }
-        const { data } = await apiClient.get(`/subscriptions/status?firebase_uid=${this.user.uid}`)
+        const { data } = await apiClient.get('/subscriptions/status', {
+          params: { firebase_uid: currentUid },
+        })
         this.subData = data
-        this.subActive = data?.is_active === true
-
+        this.subActive = data?.is_active === true || data?.active === true || data?.subscription?.active === true
         const planName = (
-          data?.subscription?.plan ||
-          data?.subscription?.tier ||
-          data?.plan ||
-          data?.tier ||
-          ''
+          data?.subscription?.plan || data?.subscription?.tier ||
+          data?.plan || data?.tier || ''
         ).toString().trim().toLowerCase()
         if (planName === 'pro' || planName === 'professional') {
-          this.planTier = 'pro'
-          this.proStatus = this.subActive
+          this.planTier = 'pro'; this.proStatus = this.subActive
         } else if (planName === 'business') {
-          this.planTier = 'business'
-          this.proStatus = false
+          this.planTier = 'business'; this.proStatus = false
         } else if (planName === 'starter') {
-          this.planTier = 'starter'
-          this.proStatus = false
+          this.planTier = 'starter'; this.proStatus = false
         } else if (!this.subActive) {
-          this.planTier = 'free'
-          this.proStatus = false
+          this.planTier = 'free'; this.proStatus = false
         }
+        if (data?.profile) this.userProfile = data.profile
       } catch (e) {
-        console.error('Subscription check error:', e)
+        console.error('Subscription check error:', e.message)
         this.subActive = false
         this.subData = null
         this.planTier = 'free'
@@ -2248,171 +2211,156 @@ export default {
     },
 
     async loadRole() {
-      if (!this.user?.uid) return
+      const currentUid = this.getUid()
+      if (!currentUid) return
       try {
-        const { data } = await apiClient.get(`/users/me/role?firebase_uid=${this.user.uid}`)
+        const { data } = await apiClient.get('/users/me/role', {
+          params: { firebase_uid: currentUid },
+        })
         this.role = data.role || 'none'
         this.isOwner = this.role === 'owner'
         this.accessibleBranchIds = data.accessible_branch_ids || []
       } catch (e) {
-        console.warn('Role fetch failed — defaulting to none', e)
+        console.warn('Role fetch failed', e)
         this.role = 'none'
         this.isOwner = false
         this.accessibleBranchIds = []
       }
     },
 
-    SelectionChange(branchName) {
-      if (!branchName) return
-
-      this.resetDashboardData()
-
-      if (branchName === 'All Branches') {
-        this.isConsolidated = true
-        this.selectedBranch = 'All Branches'
-        this.branchId = 0
-        this.refreshAll()
-        return
-      }
-
-      const branch = this.branches.find(b => b.name === branchName)
-      if (!branch) return
-
-      this.isConsolidated = false
-      this.selectedBranch = branchName
-      this.branchId = Number(branch.id)
-      this.refreshAll()
-    },
-
-    handleCloseDayClick() {
-      if (!this.subActive) {
-        if (this.isOwner) {
-          this.$router.push('/subscription')
-        } else {
-          this.showSnackbar('Subscription inactive. Contact your business owner.', 'warning')
+    // ── Status dialog ────────────────────────────────────
+    decideScenario({ subscription, branchCount, branchLimit, isNewUser }) {
+      if (isNewUser) return 'new_user'
+      const sub = subscription || {}
+      const status = sub.status || (sub.active ? 'active' : 'none')
+      if (!sub.active && status !== 'trialing') {
+        if (sub.expires_at) {
+          const expiredDaysAgo = moment().diff(moment(sub.expires_at), 'days')
+          if (expiredDaysAgo >= 0) return 'sub_expired'
         }
-        return
+        return 'new_user'
       }
-      if (this.isConsolidated) {
-        this.showSnackbar('Select a specific branch to close the business day', 'warning')
-        return
+      if (status === 'trialing' || sub.trial_ends_at) {
+        const trialEnd = sub.trial_ends_at || sub.expires_at
+        if (trialEnd) {
+          const daysLeft = moment(trialEnd).diff(moment(), 'days', true)
+          if (daysLeft < 0) return 'trial_expired'
+          if (daysLeft <= 7) return 'trial_ending'
+        }
       }
-
-      if (this.dateAlreadyEntered) {
-        this.showSnackbar(
-          `Entry for ${this.formatDateShort(this.searchDate2)} has already been recorded. Editing is disabled.`,
-          'warning'
-        )
-        return
+      if (sub.active && sub.expires_at) {
+        const daysLeft = moment(sub.expires_at).diff(moment(), 'days', true)
+        if (daysLeft < 0) return 'sub_expired'
+        if (daysLeft <= 7) return 'sub_due'
       }
-
-      this.openCloseDay()
+      if (sub.active && branchLimit > 0 && branchCount >= branchLimit) return 'branch_limit'
+      return 'active'
+    },
+    evaluateStatusDialog() {
+      const shownKey = `statusDialogShown_${this.uid}`
+      if (sessionStorage.getItem(shownKey)) return
+      const scenario = this.decideScenario({
+        subscription: this.subData,
+        branchCount: this.branches.length,
+        branchLimit: this.branchLimit,
+        isNewUser: this.$route.query.welcome === '1',
+      })
+      if (scenario === 'active') return
+      this.statusScenario = scenario
+      this.showStatusDialog = true
+      sessionStorage.setItem(shownKey, '1')
+    },
+    handleStatusPrimary(action) {
+      this.showStatusDialog = false
+      if (action === 'subscribe') this.$router.push('/subscription')
+    },
+    handleStatusSecondary(action) {
+      this.showStatusDialog = false
+      if (action === 'branches') this.$router.push('/setupbranch')
+      else if (action === 'subscribe') this.$router.push('/subscription')
     },
 
-    resetDashboardData() {
-      this.recentEntries = []
-      this.todayExpenses = []
-      this.lastClosingStock = null
-      this.todayEntryTime = null
-      this.isEditing = false
-      this.stats = {
-        last: { revenue: 0, cost: 0, margin: 0 },
-        week: { revenue: 0, cost: 0, margin: 0 },
-        month: { revenue: 0, cost: 0, margin: 0 },
-      }
-      this.todayStats = {
-        revenue: 0,
-        profit: 0,
-        marginPct: 0,
-        wasteKg: 0,
-        mpesa: 0,
-        cash: 0,
-      }
-      this.weekTrend = { revenue: 0 }
-      this.resetForm()
-    },
-
-    checkPaymentInfo() {
-      if (!this.mpesaReceipt) {
-        this.showSnackbar('Please set your M-Pesa receipt number in your profile.', 'error')
-        this.$router.push('/subscription')
-      }
-    },
-
-    formatNumber(val) {
-      return numeral(val || 0).format('0,0')
-    },
-
-    formatDateShort(date) {
-      return moment(date).format('MMM D, YYYY')
-    },
-
-    formatDay(date) {
-      return moment(date).format('D')
-    },
-
-    formatDayName(date) {
-      return moment(date).format('dddd')
-    },
-
-    dateColor(date) {
-      const day = moment(date).day()
-      return day === 0 || day === 6 ? 'red lighten-4' : 'grey lighten-3'
-    },
-
+    // ── Data loading ─────────────────────────────────────
     async apiCall(method, endpoint, data = null) {
-      try {
-        const response = await apiClient.request({ method, url: endpoint, data })
-        return response.data
-      } catch (error) {
-        throw error
-      }
+      const response = await apiClient.request({ method, url: endpoint, data })
+      return response.data
     },
-
     async refreshAll() {
+      const currentUid = this.getUid()
+      if (!currentUid) {
+        this.$router.replace({ path: '/login', query: { redirect: this.$route.fullPath } })
+        return
+      }
       if (this.loading) return
       this.loading = true
       try {
         await this.loadUserProfile()
-
-        // Always attempt to load branches — managers need their single branch
-        // loaded too, and owners on any paid plan need it for the selector.
         await this.loadBranches()
-
-        if (!this.canSwitchBranches) {
-          this.isConsolidated = false
-        }
-
+        if (!this.canSwitchBranches) this.isConsolidated = false
         if (this.isConsolidated && this.branches.length > 0) {
           await this.loadConsolidatedRecentEntries()
-          await Promise.all([
-            this.loadConsolidatedStats(),
-            this.loadConsolidatedTodayStats(),
-          ])
+          await Promise.all([this.loadConsolidatedStats(), this.loadConsolidatedTodayStats()])
         } else if (this.branchId) {
-          await Promise.all([
-            this.loadStats(),
-            this.loadRecentEntries(),
-            this.loadLastEntry(),
-            this.loadExpensesForDate7(this.get7DaysBefore(moment(new Date()).format('YYYY-MM-DD'))),
-            this.loadExpensesForDate30(this.get30DaysBefore(moment(new Date()).format('YYYY-MM-DD'))),
-          ])
+          await Promise.all([this.loadStats(), this.loadRecentEntries(), this.loadLastEntry()])
         }
+        this.evaluateStatusDialog()
       } catch (e) {
         console.error('Refresh error', e)
       } finally {
         this.loading = false
       }
     },
-
-    get7DaysBefore(date) {
-      return moment(date).subtract(7, 'days').format('YYYY-MM-DD')
+    async loadUserProfile() {
+      const currentUid = this.getUid()
+      if (!currentUid) return
+      try {
+        const { data } = await apiClient.get(`/users/${currentUid}/profile`)
+        this.userProfile = data
+        const raw = (data.subscription || data.plan || '').toString().trim().toLowerCase()
+        if (raw === 'pro' || raw === 'professional') { this.planTier = 'pro'; this.proStatus = true }
+        else if (raw === 'business') { this.planTier = 'business'; this.proStatus = false }
+        else if (raw === 'starter') { this.planTier = 'starter'; this.proStatus = false }
+        else { this.planTier = 'free'; this.proStatus = false }
+        if (data.business_name) this.shopName = data.business_name
+        if (data.mpesa_receipt) this.mpesaReceipt = data.mpesa_receipt
+        if (data.subscription) this.subscription = data.subscription
+        if (data.branch_id && !this.branchId) this.branchId = Number(data.branch_id)
+      } catch (e) {
+        console.error('Profile load error:', e)
+      }
     },
-
-    get30DaysBefore(date) {
-      return moment(date).subtract(30, 'days').format('YYYY-MM-DD')
+    async loadBranches() {
+      const currentUid = this.getUid()
+      if (!currentUid) return
+      try {
+        const { data } = await apiClient.get('/branches/my', { params: { firebase_uid: currentUid } })
+        this.branches = data || []
+        if (this.isConsolidated) {
+          this.selectedBranch = 'All Branches'
+          this.branchId = 0
+          return
+        }
+        if (!this.selectedBranch && this.branches.length > 0) {
+          const primary = this.branchId ? this.branches.find(b => Number(b.id) === Number(this.branchId)) : null
+          const chosen = primary || this.branches[0]
+          this.selectedBranch = chosen.name
+          this.branchId = Number(chosen.id)
+          this.isConsolidated = false
+        } else if (this.branchId && this.branches.length) {
+          const current = this.branches.find(b => Number(b.id) === Number(this.branchId))
+          if (current) { this.selectedBranch = current.name; this.isConsolidated = false }
+          else {
+            const first = this.branches[0]
+            this.selectedBranch = first.name
+            this.branchId = Number(first.id)
+            this.isConsolidated = false
+          }
+        }
+      } catch (e) {
+        console.error('Branches load error:', e)
+        this.branches = []
+      }
     },
-
     async loadStats() {
       try {
         const [last, week, month] = await Promise.all([
@@ -2420,61 +2368,37 @@ export default {
           this.apiCall('get', `/reports/last-7-days?branch_id=${this.branchId}`),
           this.apiCall('get', `/reports/month-to-date?branch_id=${this.branchId}`),
         ])
-
         const lastActualRevenue = parseFloat(last.actualRevenue) || parseFloat(last.totalRevenue) || 0
         const lastCogs = parseFloat(last.cogs) || parseFloat(last.totalCogs) || 0
         const lastTotalCost = parseFloat(last.totalCost) || parseFloat(last.totalExpenses) || 0
-
         this.stats.last = {
           revenue: parseFloat(last.expectedRevenue) || parseFloat(last.totalRevenue) || 0,
-          actualRevenue: lastActualRevenue,
-          cost: lastTotalCost,
-          cogs: lastCogs,
-          expenses: lastTotalCost,
-          margin: lastActualRevenue - lastTotalCost,
-          expectedMargin: parseFloat(last.expectedMargin) || 0,
-          revenueVariance: parseFloat(last.revenueVariance) || 0,
-          paymentCash: parseFloat(last.paymentCash) || 0,
-          paymentMpesa: parseFloat(last.paymentMpesa) || 0,
+          actualRevenue: lastActualRevenue, cost: lastTotalCost, cogs: lastCogs,
+          expenses: lastTotalCost, margin: lastActualRevenue - lastTotalCost,
         }
-
         const weekRevenue = parseFloat(week.totalActualRevenue) || parseFloat(week.totalRevenue) || 0
         const weekCogs = parseFloat(week.totalCogs) || 0
         const weekCost = parseFloat(week.totalCost) || parseFloat(week.totalExpenses) || 0
-
         this.stats.week = {
-          revenue: parseFloat(week.totalRevenue) || 0,
-          actualRevenue: weekRevenue,
-          cost: weekCost,
-          cogs: weekCogs,
-          expenses: weekCost,
-          margin: weekRevenue - weekCost,
+          revenue: parseFloat(week.totalRevenue) || 0, actualRevenue: weekRevenue,
+          cost: weekCost, cogs: weekCogs, expenses: weekCost, margin: weekRevenue - weekCost,
         }
-
         const monthRevenue = parseFloat(month.totalActualRevenue) || parseFloat(month.totalRevenue) || 0
         const monthCogs = parseFloat(month.totalCogs) || 0
         const monthCost = parseFloat(month.totalCost) || parseFloat(month.totalExpenses) || 0
-
         this.stats.month = {
-          revenue: parseFloat(month.totalRevenue) || 0,
-          actualRevenue: monthRevenue,
-          cost: monthCost,
-          cogs: monthCogs,
-          expenses: monthCost,
-          margin: monthRevenue - monthCost,
+          revenue: parseFloat(month.totalRevenue) || 0, actualRevenue: monthRevenue,
+          cost: monthCost, cogs: monthCogs, expenses: monthCost, margin: monthRevenue - monthCost,
         }
-
         this.weekTrend.revenue = (this.stats.last.actualRevenue || this.stats.last.revenue) - (this.stats.week.revenue / 7)
       } catch (e) {
         console.error('Stats error', e)
       }
     },
-
     async loadRecentEntries() {
       try {
         const entries = await this.apiCall('get', `/daily-operations?branch_id=${this.branchId}&limit=180`)
         this.recentEntries = Object.freeze(entries || [])
-
         const todayEntry = this.recentEntries.find((e) => e.date === this.searchDate2)
         if (todayEntry) {
           this.populateForm(todayEntry)
@@ -2484,58 +2408,41 @@ export default {
         console.error('Entries error', e)
       }
     },
-
     async loadLastEntry() {
       try {
         const entry = await this.apiCall('get', `/daily-operations/last?branch_id=${this.branchId}`)
-
         if (entry) {
           this.lastClosingStock = entry.closing_stock_kg
           if (!this.form.opening_stock_kg && this.isToday && !this.isEditing) {
             this.form.opening_stock_kg = entry.closing_stock_kg
           }
-
           let totalExpenses = 0
           try {
             const expenseData = await this.apiCall('get', `/expenses/${entry.date}?branch_id=${this.branchId}`)
             totalExpenses = expenseData?.totalPaid || 0
             this.todayExpenses = expenseData?.expenses || []
-            this.total_expenses = totalExpenses
-          } catch (expError) {
-            this.todayExpenses = []
-            this.total_expenses = 0
-          }
-
+          } catch { this.todayExpenses = [] }
           const expectedRevenue = parseFloat(entry.revenue) || 0
           const paymentCash = parseFloat(entry.payment_cash) || 0
           const paymentMpesa = parseFloat(entry.payment_mpesa) || 0
           const actualRevenue = parseFloat(entry.actual_revenue) || (paymentCash + paymentMpesa)
           const cogs = parseFloat(entry.cogs) || ((parseFloat(entry.sold_kg) || 0) * (parseFloat(entry.cost_per_kg) || 0))
           const actualProfit = actualRevenue - totalExpenses
-          const expectedProfit = expectedRevenue - totalExpenses
           const revenueVariance = expectedRevenue - actualRevenue
-
           this.todayStats = {
-            revenue: expectedRevenue,
-            actualRevenue: actualRevenue,
-            paymentCash: paymentCash,
-            paymentMpesa: paymentMpesa,
-            revenueVariance: revenueVariance,
-            profit: actualProfit,
-            expectedProfit: expectedProfit,
-            cogs: cogs,
-            totalExpenses: totalExpenses,
+            revenue: expectedRevenue, actualRevenue, paymentCash, paymentMpesa,
+            revenueVariance, profit: actualProfit,
+            expectedProfit: expectedRevenue - totalExpenses,
+            cogs, totalExpenses,
             marginPct: actualRevenue ? ((actualProfit / actualRevenue) * 100).toFixed(1) : 0,
             wasteKg: parseFloat(entry.waste_kg) || 0,
-            mpesa: paymentMpesa,
-            cash: paymentCash,
+            mpesa: paymentMpesa, cash: paymentCash,
           }
         }
       } catch (e) {
         console.error('Last entry error', e)
       }
     },
-
     async loadConsolidatedStats() {
       try {
         const branchIds = this.branches.map(b => b.id)
@@ -2548,65 +2455,34 @@ export default {
                 this.apiCall('get', `/reports/month-to-date?branch_id=${id}`),
               ])
               return { last, week, month }
-            } catch (err) {
-              console.warn(`Stats failed for branch ${id}`, err)
-              return null
-            }
+            } catch { return null }
           })
         )
-
         const valid = results.filter(Boolean)
-
         let lastActual = 0, lastExpected = 0, lastCost = 0, lastCogs = 0
         let weekActual = 0, weekExpected = 0, weekCost = 0, weekCogs = 0
         let monthActual = 0, monthExpected = 0, monthCost = 0, monthCogs = 0
-
         valid.forEach(({ last, week, month }) => {
           lastActual += parseFloat(last?.actualRevenue || last?.totalRevenue) || 0
           lastExpected += parseFloat(last?.expectedRevenue || last?.totalRevenue) || 0
           lastCost += parseFloat(last?.totalCost || last?.totalExpenses) || 0
           lastCogs += parseFloat(last?.cogs || last?.totalCogs) || 0
-
           weekActual += parseFloat(week?.totalActualRevenue || week?.totalRevenue) || 0
           weekExpected += parseFloat(week?.totalRevenue) || 0
           weekCost += parseFloat(week?.totalCost || week?.totalExpenses) || 0
           weekCogs += parseFloat(week?.totalCogs) || 0
-
           monthActual += parseFloat(month?.totalActualRevenue || month?.totalRevenue) || 0
           monthExpected += parseFloat(month?.totalRevenue) || 0
           monthCost += parseFloat(month?.totalCost || month?.totalExpenses) || 0
           monthCogs += parseFloat(month?.totalCogs) || 0
         })
-
-        this.stats.last = {
-          revenue: lastExpected,
-          actualRevenue: lastActual,
-          cost: lastCost,
-          cogs: lastCogs,
-          expenses: lastCost,
-          margin: lastActual - lastCost,
-        }
-        this.stats.week = {
-          revenue: weekExpected,
-          actualRevenue: weekActual,
-          cost: weekCost,
-          cogs: weekCogs,
-          expenses: weekCost,
-          margin: weekActual - weekCost,
-        }
-        this.stats.month = {
-          revenue: monthExpected,
-          actualRevenue: monthActual,
-          cost: monthCost,
-          cogs: monthCogs,
-          expenses: monthCost,
-          margin: monthActual - monthCost,
-        }
+        this.stats.last = { revenue: lastExpected, actualRevenue: lastActual, cost: lastCost, cogs: lastCogs, expenses: lastCost, margin: lastActual - lastCost }
+        this.stats.week = { revenue: weekExpected, actualRevenue: weekActual, cost: weekCost, cogs: weekCogs, expenses: weekCost, margin: weekActual - weekCost }
+        this.stats.month = { revenue: monthExpected, actualRevenue: monthActual, cost: monthCost, cogs: monthCogs, expenses: monthCost, margin: monthActual - monthCost }
       } catch (e) {
         console.error('Consolidated stats error', e)
       }
     },
-
     async loadConsolidatedRecentEntries() {
       try {
         const allEntries = []
@@ -2615,24 +2491,16 @@ export default {
             try {
               const entries = await this.apiCall('get', `/daily-operations?branch_id=${branch.id}&limit=180`)
               ;(entries || []).forEach((e) => {
-                allEntries.push({
-                  ...e,
-                  branch_id: branch.id,
-                  branch_name: branch.name,
-                })
+                allEntries.push({ ...e, branch_id: branch.id, branch_name: branch.name })
               })
-            } catch (err) {
-              console.warn(`Entries failed for branch ${branch.id}`, err)
-            }
+            } catch {}
           })
         )
-
         allEntries.sort((a, b) => {
           const dateCmp = moment(b.date).valueOf() - moment(a.date).valueOf()
           if (dateCmp !== 0) return dateCmp
           return (a.branch_name || '').localeCompare(b.branch_name || '')
         })
-
         this.recentEntries = Object.freeze(allEntries)
         this.todayEntryTime = null
         this.isEditing = false
@@ -2640,148 +2508,119 @@ export default {
         console.error('Consolidated entries error', e)
       }
     },
-
     async loadConsolidatedTodayStats() {
       try {
         const today = moment().format('YYYY-MM-DD')
-        let totalExpected = 0
-        let totalActual = 0
-        let totalCash = 0
-        let totalMpesa = 0
-        let totalExpenses = 0
-        let totalCogs = 0
-        let totalWaste = 0
-
+        let totalExpected = 0, totalActual = 0, totalCash = 0, totalMpesa = 0
+        let totalExpenses = 0, totalCogs = 0, totalWaste = 0
         await Promise.all(
           this.branches.map(async (branch) => {
             try {
               const entry = this.recentEntries.find(
                 (e) => e.branch_id === branch.id && e.date === today
-              ) || await this.apiCall('get', `/daily-operations/last?branch_id=${branch.id}`).catch(() => null)
-
-              if (!entry || entry.date !== today) return
-
+              )
+              if (!entry) return
               const expected = parseFloat(entry.revenue) || 0
               const cash = parseFloat(entry.payment_cash) || 0
               const mpesa = parseFloat(entry.payment_mpesa) || 0
               const actual = parseFloat(entry.actual_revenue) || (cash + mpesa)
               const cogs = parseFloat(entry.cogs) || ((parseFloat(entry.sold_kg) || 0) * (parseFloat(entry.cost_per_kg) || 0))
               const waste = parseFloat(entry.waste_kg) || 0
-
               totalExpected += expected
               totalActual += actual
               totalCash += cash
               totalMpesa += mpesa
               totalCogs += cogs
               totalWaste += waste
-
               try {
                 const expData = await this.apiCall('get', `/expenses/${today}?branch_id=${branch.id}`)
                 totalExpenses += parseFloat(expData?.totalPaid) || 0
-              } catch (_) {}
-            } catch (err) {
-              console.warn(`Today stats failed for branch ${branch.id}`, err)
-            }
+              } catch {}
+            } catch {}
           })
         )
-
         const netProfit = totalActual - totalExpenses
-        this.total_expenses = totalExpenses
         this.todayStats = {
-          revenue: totalExpected,
-          actualRevenue: totalActual,
-          paymentCash: totalCash,
-          paymentMpesa: totalMpesa,
+          revenue: totalExpected, actualRevenue: totalActual,
+          paymentCash: totalCash, paymentMpesa: totalMpesa,
           revenueVariance: totalExpected - totalActual,
-          profit: netProfit,
-          expectedProfit: totalExpected - totalExpenses,
+          profit: netProfit, expectedProfit: totalExpected - totalExpenses,
           marginPct: totalActual ? ((netProfit / totalActual) * 100).toFixed(1) : 0,
-          wasteKg: totalWaste,
-          mpesa: totalMpesa,
-          cash: totalCash,
-          totalExpenses: totalExpenses,
-          cogs: totalCogs,
+          wasteKg: totalWaste, mpesa: totalMpesa, cash: totalCash,
+          totalExpenses, cogs: totalCogs,
         }
       } catch (e) {
         console.error('Consolidated today stats error', e)
       }
     },
 
-    async loadUserProfile() {
-      try {
-        if (!this.user?.uid) return
-        const { data } = await apiClient.get(`/users/${this.user.uid}/profile`)
-        this.userProfile = data
-
-        const raw = (data.subscription || data.plan || '').toString().trim().toLowerCase()
-        if (raw === 'pro' || raw === 'professional') {
-          this.planTier = 'pro'
-          this.proStatus = true
-        } else if (raw === 'business') {
-          this.planTier = 'business'
-          this.proStatus = false
-        } else if (raw === 'starter') {
-          this.planTier = 'starter'
-          this.proStatus = false
-        } else {
-          this.planTier = 'free'
-          this.proStatus = false
-        }
-
-        if (data.business_name) this.shopName = data.business_name
-        if (data.mpesa_receipt) this.mpesaReceipt = data.mpesa_receipt
-        if (data.subscription) this.subscription = data.subscription
-
-        // Prefer user's primary branch as initial selection (only if nothing selected yet)
-        if (data.branch_id && !this.branchId) {
-          this.branchId = Number(data.branch_id)
-        }
-      } catch (e) {
-        console.error('Profile load error:', e)
+    // ── UI handlers ──────────────────────────────────────
+    SelectionChange(branchName) {
+      if (!branchName) return
+      this.resetDashboardData()
+      if (branchName === 'All Branches') {
+        this.isConsolidated = true
+        this.selectedBranch = 'All Branches'
+        this.branchId = 0
+        this.refreshAll()
+        return
+      }
+      const branch = this.branches.find(b => b.name === branchName)
+      if (!branch) return
+      this.isConsolidated = false
+      this.selectedBranch = branchName
+      this.branchId = Number(branch.id)
+      this.refreshAll()
+    },
+    handleCloseDayClick() {
+      if (!this.isAuthenticated) {
+        this.$router.replace({ path: '/login', query: { redirect: this.$route.fullPath } })
+        return
+      }
+      if (!this.subActive) {
+        if (this.isOwner) this.$router.push('/subscription')
+        else this.showSnackbar('Subscription inactive. Contact your business owner.', 'warning')
+        return
+      }
+      if (this.isConsolidated) {
+        this.showSnackbar('Select a specific branch to close the business day', 'warning')
+        return
+      }
+      if (this.dateAlreadyEntered) {
+        this.showSnackbar(`Entry for ${this.formatDateShort(this.searchDate2)} has already been recorded. Editing is disabled.`, 'warning')
+        return
+      }
+      this.openCloseDay()
+    },
+    resetDashboardData() {
+      this.recentEntries = []
+      this.todayExpenses = []
+      this.lastClosingStock = null
+      this.todayEntryTime = null
+      this.isEditing = false
+      this.stats = {
+        last:  { revenue: 0, actualRevenue: 0, cost: 0, cogs: 0, expenses: 0, margin: 0 },
+        week:  { revenue: 0, actualRevenue: 0, cost: 0, cogs: 0, expenses: 0, margin: 0 },
+        month: { revenue: 0, actualRevenue: 0, cost: 0, cogs: 0, expenses: 0, margin: 0 },
+      }
+      this.todayStats = {
+        revenue: 0, actualRevenue: 0, revenueVariance: 0,
+        profit: 0, expectedProfit: 0, marginPct: 0, wasteKg: 0,
+        mpesa: 0, cash: 0, paymentCash: 0, paymentMpesa: 0,
+        totalExpenses: 0, cogs: 0,
+      }
+      this.weekTrend = { revenue: 0 }
+      this.resetForm()
+    },
+    resetForm() {
+      this.form = {
+        date: moment().format('YYYY-MM-DD'),
+        opening_stock_kg: this.lastClosingStock || '',
+        supply_kg: '', waste_kg: '', closing_stock_kg: '',
+        cost_per_kg: '', selling_price_per_kg: '',
+        payment_cash: '', payment_mpesa: '',
       }
     },
-
-    async loadBranches() {
-      try {
-        if (!this.user?.uid) return
-        const { data } = await apiClient.get(`/branches/my?firebase_uid=${this.user.uid}`)
-        this.branches = data || []
-
-        if (this.isConsolidated) {
-          this.selectedBranch = 'All Branches'
-          this.branchId = 0
-          return
-        }
-
-        if (!this.selectedBranch && this.branches.length > 0) {
-          // Prefer the user's primary branch if it's in the list
-          const primary = this.branchId
-            ? this.branches.find(b => Number(b.id) === Number(this.branchId))
-            : null
-          const chosen = primary || this.branches[0]
-
-          this.selectedBranch = chosen.name
-          this.branchId = Number(chosen.id)
-          this.isConsolidated = false
-        } else if (this.branchId && this.branches.length) {
-          const current = this.branches.find(b => Number(b.id) === Number(this.branchId))
-          if (current) {
-            this.selectedBranch = current.name
-            this.isConsolidated = false
-          } else {
-            // Primary branch was deleted or inaccessible — fall back to first available
-            const first = this.branches[0]
-            this.selectedBranch = first.name
-            this.branchId = Number(first.id)
-            this.isConsolidated = false
-          }
-        }
-      } catch (e) {
-        console.error('Branches load error:', e)
-        this.branches = []
-      }
-    },
-
     populateForm(entry) {
       this.form.opening_stock_kg = entry.opening_stock_kg || ''
       this.form.supply_kg = entry.supply_kg || ''
@@ -2793,21 +2632,15 @@ export default {
       this.form.payment_mpesa = entry.payment_mpesa ?? ''
       this.isEditing = true
     },
-
     selectDate(date) {
       this.searchDate2 = date
       this.openCloseDay()
     },
-
     openCloseDay() {
       if (this.dateAlreadyEntered) {
-        this.showSnackbar(
-          `Entry for ${this.formatDateShort(this.searchDate2)} has already been recorded.`,
-          'warning'
-        )
+        this.showSnackbar(`Entry for ${this.formatDateShort(this.searchDate2)} has already been recorded.`, 'warning')
         return
       }
-
       this.showForm = true
       this.activeTab = 0
       this.confirmDialog = false
@@ -2816,87 +2649,30 @@ export default {
       }
       this.loadExpensesForDate(this.searchDate2)
     },
-
     closeDialog() {
       this.showForm = false
       this.todayExpenses = []
       if (!this.isEditing) this.resetForm()
     },
-
-    getPreviousNDays(endDate, n = 30) {
-      const end = moment(endDate)
-      const dates = []
-
-      for (let i = n - 1; i >= 0; i--) {
-        dates.push(moment(end).subtract(i, 'days').format('YYYY-MM-DD'))
-      }
-
-      return {
-        dates,
-        count: n,
-        startDate: dates[0],
-        endDate: dates[n - 1]
-      }
-    },
-
     onDialogDateChange() {
       this.dialogDateMenu = false
       this.form.date = this.searchDate2
       const entry = this.recentEntries.find((e) => e.date === this.searchDate2)
-      if (entry) {
-        this.populateForm(entry)
-      } else {
-        this.isEditing = false
-        this.resetForm()
-      }
+      if (entry) this.populateForm(entry)
+      else { this.isEditing = false; this.resetForm() }
       this.loadExpensesForDate(this.searchDate2)
     },
-
     onMobileDateChange() {
       this.mobileDatePicker = false
-      this.form.date = this.searchDate2
-      const entry = this.recentEntries.find((e) => e.date === this.searchDate2)
-      if (entry) {
-        this.populateForm(entry)
-      } else {
-        this.isEditing = false
-        this.resetForm()
-      }
-      this.loadExpensesForDate(this.searchDate2)
+      this.onDialogDateChange()
     },
-
     async loadExpensesForDate(date) {
       try {
         const expenseData = await this.apiCall('get', `/expenses/${date}?branch_id=${this.branchId}`)
         this.todayExpenses = expenseData?.expenses || []
-        this.total_expenses = this.todayExpenses.reduce((sum, exp) => sum + (parseFloat(exp.amount) || 0), 0)
-      } catch (e) {
-        this.todayExpenses = []
-      }
+      } catch { this.todayExpenses = [] }
     },
-
-    async loadExpensesForDate7(date) {
-      try {
-        const expenseData = await this.apiCall('get', `/expenses/${date}?branch_id=${this.branchId}`)
-        this.sevenExpenses = expenseData?.expenses || []
-        this.total_expenses7 = this.sevenExpenses.reduce((sum, exp) => sum + (parseFloat(exp.amount) || 0), 0)
-      } catch (e) {
-        this.sevenExpenses = []
-      }
-    },
-
-    async loadExpensesForDate30(date) {
-      try {
-        const expenseData = await this.apiCall('get', `/expenses/${date}?branch_id=${this.branchId}`)
-        this.thirtyExpenses = expenseData?.expenses || []
-        this.total_expenses30 = this.thirtyExpenses.reduce((sum, exp) => sum + (parseFloat(exp.amount) || 0), 0)
-      } catch (e) {
-        this.thirtyExpenses = []
-      }
-    },
-
     calculateSold() {},
-
     addExpenseInline() {
       if (this.formReadOnly) return
       if (!this.expenseForm.title || !this.expenseForm.amount) return
@@ -2906,13 +2682,15 @@ export default {
       })
       this.expenseForm = { title: '', amount: '' }
     },
-
     removeExpense(index) {
       if (this.formReadOnly) return
       this.todayExpenses.splice(index, 1)
     },
-
     saveDailyEntry() {
+      if (!this.isAuthenticated) {
+        this.$router.replace({ path: '/login', query: { redirect: this.$route.fullPath } })
+        return
+      }
       if (this.formReadOnly) {
         this.showSnackbar('This entry has already been recorded and cannot be edited.', 'warning')
         return
@@ -2927,23 +2705,20 @@ export default {
       }
       this.confirmDialog = true
     },
-
     async submitConfirmed() {
       this.confirmDialog = false
       this.saving = true
-
       const branchId = this.branchId || this.userProfile?.branch_id || 0
       const date = this.searchDate2 || moment().format('YYYY-MM-DD')
-
       if (!branchId) {
         this.showSnackbar('Error: No branch selected', 'error')
         this.saving = false
         return
       }
-
       const payload = {
         branch_id: branchId,
-        date: date,
+        firebase_uid: this.getUid(),
+        date,
         opening_stock_kg: parseFloat(this.form.opening_stock_kg) || 0,
         supply_kg: parseFloat(this.form.supply_kg) || 0,
         waste_kg: parseFloat(this.form.waste_kg) || 0,
@@ -2953,10 +2728,8 @@ export default {
         payment_cash: parseFloat(this.form.payment_cash) || 0,
         payment_mpesa: parseFloat(this.form.payment_mpesa) || 0,
       }
-
       try {
         await this.apiCall('post', '/daily-operations', payload)
-
         if (this.todayExpenses.length > 0) {
           for (const exp of this.todayExpenses) {
             try {
@@ -2964,74 +2737,39 @@ export default {
                 branch_id: branchId,
                 title: exp.title,
                 amount: exp.amount,
-                date: date,
+                date,
+                firebase_uid: this.getUid(),
               })
             } catch (expErr) {
-              const status = expErr.response?.status
-              if (status === 409) {
-                console.warn(`Expense skipped for ${date} — day already closed on backend`)
-                continue
-              }
+              if (expErr.response?.status === 409) continue
               throw expErr
             }
           }
         }
-
         this.showSnackbar('Day closed successfully!', 'success')
         this.showForm = false
         this.todayExpenses = []
         this.isEditing = false
         this.resetForm()
         await this.refreshAll()
-
       } catch (e) {
         const status = e.response?.status
         const code = e.response?.data?.code
         const message = e.response?.data?.message
-
         if (status === 409 && code === 'ENTRY_LOCKED') {
-          this.showSnackbar(
-            message || 'This entry has already been recorded and cannot be edited.',
-            'warning'
-          )
+          this.showSnackbar(message || 'Entry already recorded', 'warning')
           this.showForm = false
-          this.todayExpenses = []
-          this.isEditing = false
-          this.resetForm()
           await this.refreshAll()
           return
         }
-
-        if (status === 405) {
-          this.showSnackbar('Editing daily entries is not allowed.', 'warning')
-          return
-        }
-
-        console.error('SUBMIT ERROR:', e.message, e.response?.data)
         this.showSnackbar('Error saving: ' + (message || e.message), 'error')
       } finally {
         this.saving = false
       }
     },
-
-    resetForm() {
-      this.form = {
-        date: moment().format('YYYY-MM-DD'),
-        opening_stock_kg: this.lastClosingStock || '',
-        supply_kg: '',
-        waste_kg: '',
-        closing_stock_kg: '',
-        cost_per_kg: '',
-        selling_price_per_kg: '',
-        payment_cash: '',
-        payment_mpesa: '',
-      }
-    },
-
     showSnackbar(text, color = 'success') {
       this.snackbar = { show: true, text, color }
     },
-
     editEntry(item) {
       if (this.isConsolidated && item.branch_id) {
         const branch = this.branches.find(b => b.id === item.branch_id)
@@ -3041,7 +2779,6 @@ export default {
           this.branchId = Number(branch.id)
         }
       }
-
       this.searchDate2 = item.date
       this.populateForm(item)
       this.showForm = true
@@ -3049,51 +2786,59 @@ export default {
       this.confirmDialog = false
       this.loadExpensesForDate(this.searchDate2)
     },
-
     onResize() {
       this.nav_bars = window.innerWidth < 768
     },
-
-    logout() {
-      this.$fire.auth.signOut()
-      this.$router.push('/login')
+    syncBottomNav() {
+      const path = this.$route.path
+      if (path.startsWith('/reports')) this.bottomNav = 2
+      else if (path.startsWith('/profile')) this.bottomNav = 3
+      else this.bottomNav = 0
     },
   },
 
   watch: {
     selectedBranch(newVal, oldVal) {
-      if (!newVal && oldVal && this.canSwitchBranches) {
-        this.loadBranches()
-      }
+      if (!newVal && oldVal && this.canSwitchBranches) this.loadBranches()
     },
     searchDate2(newDate) {
       this.form.date = newDate
       const entry = this.recentEntries.find((e) => e.date === newDate)
-      if (entry) {
-        this.populateForm(entry)
-      } else {
-        this.isEditing = false
-        this.resetForm()
-      }
+      if (entry) this.populateForm(entry)
+      else { this.isEditing = false; this.resetForm() }
+    },
+    '$route.path'() {
+      this.syncBottomNav()
     },
   },
 
   mounted() {
     this.onResize()
+    this.syncBottomNav()
     window.addEventListener('resize', this.onResize)
+
     this.authUnsubscribe = this.$fire.auth.onAuthStateChanged((user) => {
-      if (user) {
-        this.user = user
-        // Check subscription + role, then load everything once
-        Promise.all([
-          this.checkSubscription(),
-          this.loadRole(),
-        ]).then(() => {
-          this.refreshAll()   // refreshAll internally calls loadUserProfile + loadBranches
+      if (!user) {
+        localStorage.removeItem('firebase_uid')
+        localStorage.removeItem('user_name')
+        localStorage.removeItem('user_email')
+        this.uid = null
+        this.authReady = true
+        this.$router.replace({
+          path: '/login',
+          query: { redirect: this.$route.fullPath },
         })
-      } else {
-        this.$router.push('/login')
+        return
       }
+      this.uid = user.uid
+      this.user = user
+      this.authReady = true
+      localStorage.setItem('firebase_uid', user.uid)
+      if (user.displayName) localStorage.setItem('user_name', user.displayName)
+      if (user.email) localStorage.setItem('user_email', user.email)
+      Promise.all([this.checkSubscription(), this.loadRole()])
+        .then(() => this.refreshAll())
+        .catch((e) => console.error('Bootstrap error:', e))
     })
   },
 
@@ -3101,13 +2846,14 @@ export default {
     window.removeEventListener('resize', this.onResize)
     if (this.authUnsubscribe) {
       this.authUnsubscribe()
+      this.authUnsubscribe = null
     }
   },
 }
 </script>
 
 <style scoped>
-/* Base Utilities */
+/* Base */
 .cursor-pointer { cursor: pointer; }
 .bg-grey-lighten-4 { background-color: #f5f5f5 !important; }
 .rounded-xl { border-radius: 16px !important; }
@@ -3118,16 +2864,11 @@ export default {
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
 
 /* Animations */
 @keyframes fadeInUp {
   from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
-}
-@keyframes pulse-soft {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(211, 47, 47, 0.4); }
-  50% { box-shadow: 0 0 0 12px rgba(211, 47, 47, 0); }
 }
 @keyframes pulse-close {
   0%, 100% { transform: scale(1); }
@@ -3140,7 +2881,7 @@ export default {
 .nav-item-modern { transition: all 0.25s ease; margin-bottom: 4px; }
 .nav-item-modern:hover { background-color: #fafafa; transform: translateX(4px); }
 
-/* Main & Header */
+/* Header */
 .main-modern { scroll-behavior: smooth; }
 .sticky-header {
   position: sticky;
@@ -3151,8 +2892,6 @@ export default {
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid transparent;
   transition: all 0.3s ease;
-  backface-visibility: hidden;
-  transform: translateZ(0);
 }
 @media (max-width: 599px) {
   .sticky-header {
@@ -3161,11 +2900,6 @@ export default {
     background: #f5f5f5 !important;
     border-bottom: 1px solid #eeeeee;
   }
-}
-.sticky-header.scrolled {
-  background: rgba(255, 255, 255, 0.95);
-  border-bottom-color: #f0f0f0;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
 }
 .user-btn-modern { transition: all 0.25s ease; }
 .user-btn-modern:hover { background: #fafafa; }
@@ -3185,92 +2919,62 @@ export default {
 
 /* Action Card */
 .action-card-modern { transition: all 0.3s ease; }
-
 .action-pending {
   background: linear-gradient(135deg, #fff5f5 0%, #ffffff 100%);
   border: 1px solid #ffcdd2;
 }
 .action-pending .action-avatar { animation: pulse-close 2s infinite; }
 .action-complete { background: #fafafa; border: 1px solid #eeeeee; }
-
-.action-btn-modern {
-  letter-spacing: 0.02em;
-  transition: all 0.3s ease;
-}
+.action-btn-modern { letter-spacing: 0.02em; transition: all 0.3s ease; }
 .action-btn-modern:active { transform: scale(0.98); }
 
-/* Close Button Styles */
+/* Close button */
 .close-nav-btn { position: relative; }
-.close-badge {
-  position: absolute;
-  top: 8px;
-  right: 20%;
-}
+.close-badge { position: absolute; top: 8px; right: 20%; }
 
-/* Card Headers */
-.card-header-modern {
-  background: linear-gradient(to bottom, #ffffff, #fafafa);
-}
+/* Card headers */
+.card-header-modern { background: linear-gradient(to bottom, #ffffff, #fafafa); }
 
 /* Tables */
-.performance-table-modern tbody tr { transition: background-color 0.2s ease; }
 .performance-table-modern tbody tr:hover { background-color: #fafafa; }
-.entries-table-modern tbody tr { transition: background-color 0.2s ease; }
 .entries-table-modern tbody tr:hover { background-color: #fafafa; }
 .row-modern { transition: background-color 0.2s ease; }
 
-/* Progress Bars */
+/* Progress */
 .progress-modern { border-radius: 10px !important; }
-.progress-modern ::v-deep .v-progress-linear__determinate { border-radius: 10px !important; }
 
 /* Search */
-.search-field-modern ::v-deep .v-input__slot { transition: all 0.25s ease; }
 .search-field-modern ::v-deep .v-input__slot:hover,
 .search-field-modern.v-input--is-focused ::v-deep .v-input__slot {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
 /* Dialog */
-.dialog-toolbar-modern {
-  transition: background 0.3s ease;
-}
 .dialog-content-modern { background-color: #f5f5f5 !important; }
-.tabs-modern ::v-deep .v-tab { letter-spacing: 0.02em; }
 .tabs-modern ::v-deep .v-tab--active { font-weight: 700 !important; }
-
-/* Confirm Dialog */
 .confirm-table-modern tbody tr.confirm-row { border-bottom: 1px solid #f5f5f5; }
-.confirm-table-modern tbody tr.confirm-row:hover { background-color: #fafafa; }
-.confirm-table-modern tbody tr:last-child { border-bottom: none; }
 
 /* Bottom Nav */
 .bottom-nav-modern {
   border-radius: 20px 20px 0 0 !important;
   overflow: hidden;
 }
-.bottom-nav-modern .v-btn { transition: all 0.3s ease; }
-.bottom-nav-modern .v-btn:hover { background: rgba(211, 47, 47, 0.1); }
-.bottom-nav-modern .v-btn--active { background: rgba(211, 47, 47, 0.15); }
 .bottom-nav-modern .v-btn--active::before { opacity: 0; }
 
-/* Mobile Drawer */
+/* Mobile drawer */
 .mobile-drawer-modern { background: white !important; }
 
-/* Hover Utilities */
+/* Hover */
 .hover-red:hover { color: #d32f2f !important; }
 .hover-red:hover .v-icon { color: #d32f2f !important; }
 
 /* Snackbar */
 .snackbar-modern ::v-deep .v-snackbar__content { padding: 12px 20px; }
 
-/* Branch Selector */
+/* Branch select */
 .branch-select-modern ::v-deep .v-input__slot { min-height: 36px !important; }
-.branch-select-modern ::v-deep .v-select__selections {
-  padding-top: 2px !important;
-  padding-bottom: 2px !important;
-}
 
-/* Disabled / read-only mode styling */
+/* Disabled inputs */
 .dialog-modern ::v-deep .v-input--is-disabled .v-input__slot {
   background-color: #f5f5f5 !important;
   opacity: 0.9;
@@ -3278,21 +2982,10 @@ export default {
 .dialog-modern ::v-deep .v-input--is-disabled input,
 .dialog-modern ::v-deep .v-input--is-disabled textarea {
   pointer-events: none !important;
-  user-select: none !important;
   cursor: not-allowed !important;
-  color: #424242 !important;
-  -webkit-text-fill-color: #424242 !important;
-}
-.dialog-modern ::v-deep .v-input--is-disabled .v-label {
-  color: #757575 !important;
-}
-.dialog-modern ::v-deep .v-input--is-disabled .v-input__icon {
-  color: #bdbdbd !important;
 }
 
 @media (max-width: 599px) {
-  .sticky-header { padding-left: 12px; padding-right: 12px; }
-  .reveal-card { animation-duration: 0.4s; }
   .kpi-card-modern { padding: 16px !important; }
   .action-btn-modern {
     padding-top: 20px !important;

@@ -18,7 +18,7 @@
       <div class="text-body-2 grey--text mt-4">Checking your session…</div>
     </div>
 
-    <!-- ✅ AUTH WALL (no UID after ready) -->
+    <!-- ✅ AUTH WALL -->
     <div
       v-else-if="!uid"
       class="d-flex align-center justify-center"
@@ -46,7 +46,7 @@
       </v-card>
     </div>
 
-    <!-- MAIN FORM (only when authenticated) -->
+    <!-- MAIN FORM -->
     <v-container
       v-else
       class="fill-height d-flex align-center justify-center relative z-10"
@@ -235,6 +235,18 @@
       </v-row>
     </v-container>
 
+    <!-- ✅ Dynamic subscription / branch status dialog -->
+    <SubscriptionWelcomeDialog
+      v-model="showStatusDialog"
+      :subscription="statusSubscription"
+      :branch-count="statusBranchCount"
+      :branch-limit="statusBranchLimit"
+      :business-name="business.name || 'Your business'"
+      :scenario="statusScenario"
+      @primary="handleStatusPrimary"
+      @secondary="handleStatusSecondary"
+    />
+
     <!-- Snackbar -->
     <v-snackbar
       v-model="snackbar.show"
@@ -255,18 +267,22 @@
 </template>
 
 <script>
+import moment from 'moment'
 import api from '../services/api'
+import SubscriptionWelcomeDialog from '../components/SubscriptionWelcomeDialog.vue'
 
 export default {
   layout: 'public',
   name: 'Setup',
 
+  components: { SubscriptionWelcomeDialog },
+
   data() {
     return {
-      // ✅ Auth state
-      authReady: false,       // true once onAuthStateChanged has fired
-      uid: null,              // current Firebase UID (reactive)
-      // ── Existing state ───────────────────────────────────────
+      // ── Auth state ──────────────────────────────────────────
+      authReady: false,
+      uid: null,
+      // ── Form state ──────────────────────────────────────────
       step: 1,
       loading: false,
       business: { name: '', owner_name: '', phone: '' },
@@ -274,11 +290,16 @@ export default {
       createdBusinessId: null,
       snackbar: { show: false, text: '', color: 'success' },
       authUnsubscribe: null,
+      // ── Dialog state ────────────────────────────────────────
+      showStatusDialog: false,
+      statusScenario: 'new_user',
+      statusSubscription: null,
+      statusBranchCount: 0,
+      statusBranchLimit: 1,
     }
   },
 
   computed: {
-    // ✅ Submit guards — buttons stay disabled until form + uid are ready
     canCreateBusiness() {
       return (
         !!this.uid &&
@@ -302,12 +323,129 @@ export default {
       this.snackbar = { show: true, text, color }
     },
 
-    // ═════════════════════════════════════════════════════════════
-    // ✅ createBusiness — guarded against null uid, double-click,
-    //    and duplicate submission
-    // ═════════════════════════════════════════════════════════════
+    // ═══════════════════════════════════════════════════════════
+    // ✅ SCENARIO DECIDER
+    //    Decides which dialog variant to show based on the
+    //    freshest subscription + branch state from the backend.
+    // ═══════════════════════════════════════════════════════════
+    decideScenario({ subscription, branchCount, branchLimit, isNewUser }) {
+      if (isNewUser) return 'new_user'
+
+      const sub = subscription || {}
+      const status = sub.status || (sub.active ? 'active' : 'none')
+
+      // No subscription at all
+      if (!sub.active && status !== 'trialing') {
+        if (sub.expires_at) {
+          const expiredDaysAgo = moment().diff(moment(sub.expires_at), 'days')
+          if (expiredDaysAgo >= 0) return 'sub_expired'
+        }
+        return 'new_user'
+      }
+
+      // On trial
+      if (status === 'trialing' || sub.trial_ends_at) {
+        const trialEnd = sub.trial_ends_at || sub.expires_at
+        if (trialEnd) {
+          const daysLeft = moment(trialEnd).diff(moment(), 'days', true)
+          if (daysLeft < 0) return 'trial_expired'
+          if (daysLeft <= 7) return 'trial_ending'
+        }
+      }
+
+      // Active sub but renewal near
+      if (sub.active && sub.expires_at) {
+        const daysLeft = moment(sub.expires_at).diff(moment(), 'days', true)
+        if (daysLeft < 0) return 'sub_expired'
+        if (daysLeft <= 7) return 'sub_due'
+      }
+
+      // Branch limit hit
+      if (sub.active && branchLimit > 0 && branchCount >= branchLimit) {
+        return 'branch_limit'
+      }
+
+      // Everything OK — no dialog
+      return 'active'
+    },
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ Opens the dialog after fetching fresh subscription state
+    // ═══════════════════════════════════════════════════════════
+    async openStatusDialog(isNewUser = false) {
+      // Fetch fresh subscription state so the dialog reflects reality
+      try {
+        const { data } = await api.get('/subscriptions/status', {
+          params: { firebase_uid: this.uid },
+        })
+        this.statusSubscription = data
+        this.statusBranchCount =
+          data?.branch_count ?? (this.createdBusinessId ? 1 : 0)
+        this.statusBranchLimit =
+          data?.limits?.branches ??
+          (data?.subscription?.plan === 'pro'
+            ? 999
+            : data?.subscription?.plan === 'business'
+            ? 10
+            : 1)
+      } catch (e) {
+        // Backend may be down / 404 — fall back to safe defaults
+        console.warn('Could not fetch subscription status:', e.message)
+        this.statusSubscription = null
+        this.statusBranchCount = this.createdBusinessId ? 1 : 0
+        this.statusBranchLimit = 1
+      }
+
+      // Decide which variant to show
+      this.statusScenario = this.decideScenario({
+        subscription: this.statusSubscription,
+        branchCount: this.statusBranchCount,
+        branchLimit: this.statusBranchLimit,
+        isNewUser,
+      })
+
+      // Only show if scenario is not 'active'
+      if (this.statusScenario !== 'active') {
+        this.showStatusDialog = true
+      } else {
+        // Active user — just go to dashboard
+        this.$router.push('/dashboard')
+      }
+    },
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ Dialog actions
+    // ═══════════════════════════════════════════════════════════
+    handleStatusPrimary(action) {
+      this.showStatusDialog = false
+      if (action === 'subscribe') {
+        this.$router.push({
+          path: '/subscription',
+          query: { redirect: '/dashboard', from: 'setup' },
+        })
+      } else if (action === 'dashboard') {
+        this.$router.push('/dashboard')
+      }
+    },
+    handleStatusSecondary(action) {
+      this.showStatusDialog = false
+      if (action === 'dashboard') {
+        this.$router.push('/dashboard')
+      } else if (action === 'subscribe') {
+        this.$router.push({
+          path: '/subscription',
+          query: { redirect: '/dashboard', from: 'setup' },
+        })
+      } else if (action === 'branches') {
+        this.$router.push('/setupbranch')
+      }
+      // 'dismiss' → stay on setup page
+    },
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ createBusiness
+    // ═══════════════════════════════════════════════════════════
     async createBusiness() {
-      // Guard 1: must be authenticated
       if (!this.uid) {
         this.showSnackbar('Please sign in first', 'error')
         this.$router.replace({
@@ -316,9 +454,7 @@ export default {
         })
         return
       }
-      // Guard 2: no double-submit
       if (this.loading) return
-      // Guard 3: field validation
       if (!this.business.name || !this.business.owner_name || !this.business.phone) {
         this.showSnackbar('Please fill all fields', 'warning')
         return
@@ -330,9 +466,6 @@ export default {
 
       this.loading = true
       try {
-        // NOTE: In production, remove `firebase_uid` from the body.
-        // The backend should derive it from the Authorization header.
-        // It's kept here only because your current backend expects it.
         const { data } = await api.post('/businesses', {
           name: this.business.name,
           owner_name: this.business.owner_name,
@@ -358,9 +491,9 @@ export default {
       }
     },
 
-    // ═════════════════════════════════════════════════════════════
-    // ✅ createBranch — same guards + requires a createdBusinessId
-    // ═════════════════════════════════════════════════════════════
+    // ═══════════════════════════════════════════════════════════
+    // ✅ createBranch → opens the dynamic dialog
+    // ═══════════════════════════════════════════════════════════
     async createBranch() {
       if (!this.uid) {
         this.showSnackbar('Please sign in first', 'error')
@@ -389,8 +522,9 @@ export default {
           location: this.branch.location,
           firebase_uid: this.uid,
         })
-        this.showSnackbar('Setup complete! Redirecting…')
-        setTimeout(() => this.$router.push('/dashboard'), 1200)
+        this.showSnackbar('Setup complete!')
+        // ✅ Open the dynamic dialog — new_user scenario
+        await this.openStatusDialog(true)
       } catch (error) {
         console.error('createBranch failed:', error)
         const msg =
@@ -404,7 +538,10 @@ export default {
       }
     },
 
-    skipSetup() {
+    // ═══════════════════════════════════════════════════════════
+    // ✅ skipSetup → same dialog but scenario depends on state
+    // ═══════════════════════════════════════════════════════════
+    async skipSetup() {
       if (this.loading) return
       if (!this.uid) {
         this.$router.replace({
@@ -413,13 +550,12 @@ export default {
         })
         return
       }
-      this.$router.push('/dashboard')
+      await this.openStatusDialog(false)
     },
 
-    // ═════════════════════════════════════════════════════════════
-    // ✅ Profile check — if user already has a business, bounce
-    //    them to the dashboard so they can't create a duplicate.
-    // ═════════════════════════════════════════════════════════════
+    // ═══════════════════════════════════════════════════════════
+    // Profile check on mount
+    // ═══════════════════════════════════════════════════════════
     async checkExistingBusiness(uid) {
       try {
         const { data } = await api.get(`/users/${uid}/profile`)
@@ -427,17 +563,12 @@ export default {
           this.$router.replace('/dashboard')
           return true
         }
-        // If the backend also returns a business object, we can pre-fill
-        // nothing — just let the user proceed with setup.
         return false
       } catch (e) {
-        // Fail-open: 404 means "no profile yet" — let setup proceed.
-        // Other errors: log, but don't block setup unless you want to.
         if (e.response?.status === 404) {
           return false
         }
         console.warn('Profile check failed:', e.message)
-        // ✅ Surface the error instead of swallowing it silently
         this.showSnackbar('Could not verify your profile — proceeding anyway', 'warning')
         return false
       }
@@ -445,7 +576,6 @@ export default {
   },
 
   mounted() {
-    // ✅ Boot auth listener first; do NOT render form until it fires.
     this.authUnsubscribe = this.$fire.auth.onAuthStateChanged(async (user) => {
       if (!user) {
         this.authReady = true
@@ -457,17 +587,12 @@ export default {
         return
       }
 
-      // Populate reactive auth state
       this.uid = user.uid
       localStorage.setItem('firebase_uid', user.uid)
       if (user.displayName) localStorage.setItem('user_name', user.displayName)
       if (user.email) localStorage.setItem('user_email', user.email)
 
-      // ✅ If they already have a business, redirect to dashboard
       const alreadyDone = await this.checkExistingBusiness(user.uid)
-
-      // Only flip authReady after the profile check resolves — this keeps
-      // the loader on screen until we know whether to show the form.
       if (!alreadyDone) this.authReady = true
     })
   },
@@ -504,7 +629,6 @@ export default {
   opacity: 0.35;
   animation: float 20s infinite ease-in-out;
 }
-
 .orb-red {
   width: 600px;
   height: 600px;
@@ -512,7 +636,6 @@ export default {
   top: -10%;
   right: -10%;
 }
-
 .orb-orange {
   width: 500px;
   height: 500px;
@@ -521,7 +644,6 @@ export default {
   left: -10%;
   animation-delay: -7s;
 }
-
 .orb-pink {
   width: 400px;
   height: 400px;
@@ -531,7 +653,6 @@ export default {
   animation-delay: -14s;
   opacity: 0.2;
 }
-
 .noise-overlay {
   position: absolute;
   inset: 0;
@@ -555,10 +676,7 @@ export default {
 }
 
 /* Logo */
-.logo-glow {
-  position: relative;
-}
-
+.logo-glow { position: relative; }
 .logo-glow::before {
   content: '';
   position: absolute;
@@ -567,16 +685,11 @@ export default {
   background: radial-gradient(circle, rgba(211, 47, 47, 0.4) 0%, transparent 70%);
   animation: pulse-glow 3s infinite ease-in-out;
 }
-
 @keyframes pulse-glow {
   0%, 100% { transform: scale(1); opacity: 0.6; }
   50% { transform: scale(1.2); opacity: 0.3; }
 }
-
-.logo-reveal {
-  animation: fade-up 0.8s ease-out;
-}
-
+.logo-reveal { animation: fade-up 0.8s ease-out; }
 @keyframes fade-up {
   from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
@@ -593,7 +706,6 @@ export default {
   align-items: center;
   justify-content: space-between;
 }
-
 .progress-fill {
   position: absolute;
   left: 0;
@@ -603,7 +715,6 @@ export default {
   border-radius: 2px;
   transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
 }
-
 .progress-step {
   width: 28px;
   height: 28px;
@@ -620,7 +731,6 @@ export default {
   z-index: 2;
   transition: all 0.4s ease;
 }
-
 .progress-step.active {
   background: linear-gradient(135deg, #d32f2f, #b71c1c);
   border-color: rgba(211, 47, 47, 0.5);
@@ -633,55 +743,35 @@ export default {
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
   transition: all 0.3s ease;
 }
-
 .modern-input >>> .v-input__slot:hover {
   border-color: rgba(255, 255, 255, 0.15) !important;
   background: rgba(255, 255, 255, 0.05) !important;
 }
-
 .modern-input.v-input--is-focused >>> .v-input__slot {
   border-color: rgba(211, 47, 47, 0.6) !important;
   background: rgba(255, 255, 255, 0.05) !important;
   box-shadow: 0 0 0 3px rgba(211, 47, 47, 0.1);
 }
-
 .modern-input >>> .v-label {
   color: rgba(255, 255, 255, 0.4) !important;
 }
-
 .modern-input >>> .v-icon {
   color: rgba(255, 255, 255, 0.3) !important;
 }
-
 .modern-input.v-input--is-focused >>> .v-icon {
   color: rgba(211, 47, 47, 0.8) !important;
 }
 
 /* Button */
-.hover-lift {
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
+.hover-lift { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
 .hover-lift:hover:not(.v-btn--disabled) {
   transform: translateY(-2px);
   box-shadow: 0 10px 30px rgba(211, 47, 47, 0.4) !important;
 }
 
 /* Utilities */
-.z-10 {
-  position: relative;
-  z-index: 10;
-}
-
-.tracking-tight {
-  letter-spacing: -0.02em;
-}
-
-.rounded-3xl {
-  border-radius: 24px !important;
-}
-
-.rounded-xl {
-  border-radius: 16px !important;
-}
+.z-10 { position: relative; z-index: 10; }
+.tracking-tight { letter-spacing: -0.02em; }
+.rounded-3xl { border-radius: 24px !important; }
+.rounded-xl { border-radius: 16px !important; }
 </style>
