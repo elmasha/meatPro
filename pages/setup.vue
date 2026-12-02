@@ -137,7 +137,7 @@
                   dark
                   class="rounded-xl text-capitalize font-weight-bold elevation-4 hover-lift"
                   :loading="loading"
-                  :disabled="!canCreateBusiness || loading"
+                  :disabled="!canCreateBusiness || loading || !businessChecked"
                   @click="createBusiness"
                 >
                   Continue
@@ -218,16 +218,17 @@
             </v-scroll-x-transition>
           </v-card>
 
-          <!-- Skip -->
+          <!-- Skip — takes the user to the dashboard -->
           <div class="text-center mt-6">
             <v-btn
-              text
-              small
-              color="grey darken-1"
-              class="text-capitalize rounded-lg"
+              outlined
+              rounded
+              color="grey lighten-1"
+              class="text-capitalize px-6 skip-btn"
               :disabled="loading"
               @click="skipSetup"
             >
+              <v-icon left small>mdi-skip-next</v-icon>
               Skip for now
             </v-btn>
           </div>
@@ -282,12 +283,16 @@ export default {
       // ── Auth state ──────────────────────────────────────────
       authReady: false,
       uid: null,
+      // ── Business check state ────────────────────────────────
+      businessChecked: false,
+      hasExistingBusiness: false,
       // ── Form state ──────────────────────────────────────────
       step: 1,
       loading: false,
       business: { name: '', owner_name: '', phone: '' },
       branch: { name: '', location: '' },
       createdBusinessId: null,
+      branchCreated: false,
       snackbar: { show: false, text: '', color: 'success' },
       authUnsubscribe: null,
       // ── Dialog state ────────────────────────────────────────
@@ -312,6 +317,7 @@ export default {
       return (
         !!this.uid &&
         !!this.createdBusinessId &&
+        !this.branchCreated &&
         !!this.branch.name &&
         !!this.branch.location
       )
@@ -325,8 +331,6 @@ export default {
 
     // ═══════════════════════════════════════════════════════════
     // ✅ SCENARIO DECIDER
-    //    Decides which dialog variant to show based on the
-    //    freshest subscription + branch state from the backend.
     // ═══════════════════════════════════════════════════════════
     decideScenario({ subscription, branchCount, branchLimit, isNewUser }) {
       if (isNewUser) return 'new_user'
@@ -373,14 +377,13 @@ export default {
     // ✅ Opens the dialog after fetching fresh subscription state
     // ═══════════════════════════════════════════════════════════
     async openStatusDialog(isNewUser = false) {
-      // Fetch fresh subscription state so the dialog reflects reality
       try {
         const { data } = await api.get('/subscriptions/status', {
           params: { firebase_uid: this.uid },
         })
         this.statusSubscription = data
         this.statusBranchCount =
-          data?.branch_count ?? (this.createdBusinessId ? 1 : 0)
+          data?.branch_count ?? (this.branchCreated ? 1 : 0)
         this.statusBranchLimit =
           data?.limits?.branches ??
           (data?.subscription?.plan === 'pro'
@@ -389,14 +392,12 @@ export default {
             ? 10
             : 1)
       } catch (e) {
-        // Backend may be down / 404 — fall back to safe defaults
         console.warn('Could not fetch subscription status:', e.message)
         this.statusSubscription = null
-        this.statusBranchCount = this.createdBusinessId ? 1 : 0
+        this.statusBranchCount = this.branchCreated ? 1 : 0
         this.statusBranchLimit = 1
       }
 
-      // Decide which variant to show
       this.statusScenario = this.decideScenario({
         subscription: this.statusSubscription,
         branchCount: this.statusBranchCount,
@@ -404,12 +405,8 @@ export default {
         isNewUser,
       })
 
-      // Only show if scenario is not 'active'
       if (this.statusScenario !== 'active') {
         this.showStatusDialog = true
-      } else {
-        // Active user — just go to dashboard
-        this.$router.push('/dashboard')
       }
     },
 
@@ -418,28 +415,26 @@ export default {
     // ═══════════════════════════════════════════════════════════
     handleStatusPrimary(action) {
       this.showStatusDialog = false
+
       if (action === 'subscribe') {
         this.$router.push({
           path: '/subscription',
-          query: { redirect: '/dashboard', from: 'setup' },
+          query: { from: 'setup' },
         })
-      } else if (action === 'dashboard') {
-        this.$router.push('/dashboard')
       }
     },
+
     handleStatusSecondary(action) {
       this.showStatusDialog = false
-      if (action === 'dashboard') {
-        this.$router.push('/dashboard')
-      } else if (action === 'subscribe') {
+
+      if (action === 'subscribe') {
         this.$router.push({
           path: '/subscription',
-          query: { redirect: '/dashboard', from: 'setup' },
+          query: { from: 'setup' },
         })
       } else if (action === 'branches') {
         this.$router.push('/setupbranch')
       }
-      // 'dismiss' → stay on setup page
     },
 
     // ═══════════════════════════════════════════════════════════
@@ -455,6 +450,20 @@ export default {
         return
       }
       if (this.loading) return
+
+      // Guard: don't create if the existence check hasn't completed
+      if (!this.businessChecked) {
+        this.showSnackbar('Still checking your account — please wait.', 'warning')
+        return
+      }
+
+      // Guard: don't create a duplicate if one already exists
+      if (this.hasExistingBusiness || this.createdBusinessId) {
+        this.showSnackbar('You already have a business set up.', 'info')
+        this.step = 2
+        return
+      }
+
       if (!this.business.name || !this.business.owner_name || !this.business.phone) {
         this.showSnackbar('Please fill all fields', 'warning')
         return
@@ -476,6 +485,7 @@ export default {
         if (!this.createdBusinessId) {
           throw new Error('Backend did not return a business id')
         }
+        this.hasExistingBusiness = true
         this.showSnackbar('Business created!')
         this.step = 2
       } catch (error) {
@@ -504,6 +514,10 @@ export default {
         return
       }
       if (this.loading) return
+      if (this.branchCreated) {
+        await this.openStatusDialog(true)
+        return
+      }
       if (!this.createdBusinessId) {
         this.showSnackbar('Business not created yet — go back to step 1', 'error')
         this.step = 1
@@ -522,16 +536,27 @@ export default {
           location: this.branch.location,
           firebase_uid: this.uid,
         })
+        this.branchCreated = true
         this.showSnackbar('Setup complete!')
-        // ✅ Open the dynamic dialog — new_user scenario
         await this.openStatusDialog(true)
       } catch (error) {
         console.error('createBranch failed:', error)
+        const status = error.response?.status
         const msg =
           error.response?.data?.message ||
           error.response?.data?.error ||
           error.message ||
           'Failed to create branch'
+
+        if (
+          status === 402 ||
+          status === 403 ||
+          /subscription/i.test(msg)
+        ) {
+          await this.openStatusDialog(false)
+          return
+        }
+
         this.showSnackbar(msg, 'error')
       } finally {
         this.loading = false
@@ -539,10 +564,11 @@ export default {
     },
 
     // ═══════════════════════════════════════════════════════════
-    // ✅ skipSetup → same dialog but scenario depends on state
+    // ✅ skipSetup → go to the dashboard
     // ═══════════════════════════════════════════════════════════
     async skipSetup() {
       if (this.loading) return
+
       if (!this.uid) {
         this.$router.replace({
           path: '/login',
@@ -550,27 +576,49 @@ export default {
         })
         return
       }
-      await this.openStatusDialog(false)
+
+      this.showStatusDialog = false
+      this.$router.push('/dashboard')
     },
 
     // ═══════════════════════════════════════════════════════════
-    // Profile check on mount
+    // ✅ checkExistingBusiness — authoritative business lookup
+    //    Uses business_id ?? business.id, stricter null check,
+    //    advances to step 2 if a business already exists, and
+    //    sets businessChecked so the form can't submit blindly.
     // ═══════════════════════════════════════════════════════════
     async checkExistingBusiness(uid) {
       try {
         const { data } = await api.get(`/users/${uid}/profile`)
-        if (data?.business_id) {
-          this.$router.replace('/dashboard')
+        const bizId = data?.business_id ?? data?.business?.id ?? null
+
+        if (bizId != null && bizId !== '') {
+          this.createdBusinessId = bizId
+          this.hasExistingBusiness = true
+          // Already has a business — jump past the business step.
+          this.step = 2
           return true
         }
+
+        this.hasExistingBusiness = false
         return false
       } catch (e) {
         if (e.response?.status === 404) {
+          this.hasExistingBusiness = false
           return false
         }
         console.warn('Profile check failed:', e.message)
-        this.showSnackbar('Could not verify your profile — proceeding anyway', 'warning')
+        this.showSnackbar(
+          'Could not verify your business — please refresh before creating a new one.',
+          'warning'
+        )
+        // Don't pretend there's no business; leave the flag false so the
+        // user is warned, but keep businessChecked true so the form isn't
+        // permanently blocked (they can still proceed if they're sure).
+        this.hasExistingBusiness = false
         return false
+      } finally {
+        this.businessChecked = true
       }
     },
   },
@@ -592,8 +640,8 @@ export default {
       if (user.displayName) localStorage.setItem('user_name', user.displayName)
       if (user.email) localStorage.setItem('user_email', user.email)
 
-      const alreadyDone = await this.checkExistingBusiness(user.uid)
-      if (!alreadyDone) this.authReady = true
+      await this.checkExistingBusiness(user.uid)
+      this.authReady = true
     })
   },
 
@@ -767,6 +815,18 @@ export default {
 .hover-lift:hover:not(.v-btn--disabled) {
   transform: translateY(-2px);
   box-shadow: 0 10px 30px rgba(211, 47, 47, 0.4) !important;
+}
+
+/* Skip button — make it clearly visible on the dark background */
+.skip-btn {
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: rgba(255, 255, 255, 0.75) !important;
+  transition: all 0.25s ease;
+}
+.skip-btn:hover:not(.v-btn--disabled) {
+  border-color: rgba(255, 255, 255, 0.5) !important;
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.06) !important;
 }
 
 /* Utilities */
