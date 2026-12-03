@@ -218,7 +218,7 @@
             </v-scroll-x-transition>
           </v-card>
 
-          <!-- Skip — takes the user to the dashboard -->
+          <!-- Skip -->
           <div class="text-center mt-6">
             <v-btn
               outlined
@@ -338,7 +338,6 @@ export default {
       const sub = subscription || {}
       const status = sub.status || (sub.active ? 'active' : 'none')
 
-      // No subscription at all
       if (!sub.active && status !== 'trialing') {
         if (sub.expires_at) {
           const expiredDaysAgo = moment().diff(moment(sub.expires_at), 'days')
@@ -347,7 +346,6 @@ export default {
         return 'new_user'
       }
 
-      // On trial
       if (status === 'trialing' || sub.trial_ends_at) {
         const trialEnd = sub.trial_ends_at || sub.expires_at
         if (trialEnd) {
@@ -357,19 +355,16 @@ export default {
         }
       }
 
-      // Active sub but renewal near
       if (sub.active && sub.expires_at) {
         const daysLeft = moment(sub.expires_at).diff(moment(), 'days', true)
         if (daysLeft < 0) return 'sub_expired'
         if (daysLeft <= 7) return 'sub_due'
       }
 
-      // Branch limit hit
       if (sub.active && branchLimit > 0 && branchCount >= branchLimit) {
         return 'branch_limit'
       }
 
-      // Everything OK — no dialog
       return 'active'
     },
 
@@ -421,6 +416,8 @@ export default {
           path: '/subscription',
           query: { from: 'setup' },
         })
+      } else if (action === 'dashboard') {
+        this.$router.push('/dashboard')
       }
     },
 
@@ -434,7 +431,10 @@ export default {
         })
       } else if (action === 'branches') {
         this.$router.push('/setupbranch')
+      } else if (action === 'dashboard') {
+        this.$router.push('/dashboard')
       }
+      // 'dismiss' → stay on setup page
     },
 
     // ═══════════════════════════════════════════════════════════
@@ -451,13 +451,11 @@ export default {
       }
       if (this.loading) return
 
-      // Guard: don't create if the existence check hasn't completed
       if (!this.businessChecked) {
         this.showSnackbar('Still checking your account — please wait.', 'warning')
         return
       }
 
-      // Guard: don't create a duplicate if one already exists
       if (this.hasExistingBusiness || this.createdBusinessId) {
         this.showSnackbar('You already have a business set up.', 'info')
         this.step = 2
@@ -502,7 +500,7 @@ export default {
     },
 
     // ═══════════════════════════════════════════════════════════
-    // ✅ createBranch → opens the dynamic dialog
+    // ✅ createBranch → opens the dynamic dialog on error
     // ═══════════════════════════════════════════════════════════
     async createBranch() {
       if (!this.uid) {
@@ -553,7 +551,8 @@ export default {
           status === 403 ||
           /subscription/i.test(msg)
         ) {
-          await this.openStatusDialog(false)
+          this.statusScenario = 'branch_limit'
+          this.showStatusDialog = true
           return
         }
 
@@ -564,7 +563,7 @@ export default {
     },
 
     // ═══════════════════════════════════════════════════════════
-    // ✅ skipSetup → go to the dashboard
+    // ✅ skipSetup → explicitly sends the user to the dashboard
     // ═══════════════════════════════════════════════════════════
     async skipSetup() {
       if (this.loading) return
@@ -582,10 +581,7 @@ export default {
     },
 
     // ═══════════════════════════════════════════════════════════
-    // ✅ checkExistingBusiness — authoritative business lookup
-    //    Uses business_id ?? business.id, stricter null check,
-    //    advances to step 2 if a business already exists, and
-    //    sets businessChecked so the form can't submit blindly.
+    // ✅ checkExistingBusiness
     // ═══════════════════════════════════════════════════════════
     async checkExistingBusiness(uid) {
       try {
@@ -595,7 +591,6 @@ export default {
         if (bizId != null && bizId !== '') {
           this.createdBusinessId = bizId
           this.hasExistingBusiness = true
-          // Already has a business — jump past the business step.
           this.step = 2
           return true
         }
@@ -612,9 +607,6 @@ export default {
           'Could not verify your business — please refresh before creating a new one.',
           'warning'
         )
-        // Don't pretend there's no business; leave the flag false so the
-        // user is warned, but keep businessChecked true so the form isn't
-        // permanently blocked (they can still proceed if they're sure).
         this.hasExistingBusiness = false
         return false
       } finally {
@@ -817,7 +809,7 @@ export default {
   box-shadow: 0 10px 30px rgba(211, 47, 47, 0.4) !important;
 }
 
-/* Skip button — make it clearly visible on the dark background */
+/* Skip button */
 .skip-btn {
   border-color: rgba(255, 255, 255, 0.25) !important;
   color: rgba(255, 255, 255, 0.75) !important;

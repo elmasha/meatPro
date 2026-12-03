@@ -13,7 +13,8 @@
           <v-icon color="white" size="28">{{ state.icon }}</v-icon>
         </v-avatar>
         <h2 class="text-h5 font-weight-black white--text">{{ state.title }}</h2>
-        <p class="text-body-2 grey--text mt-2" v-html="state.subtitle"></p>
+        <!-- ✅ Brightened subtitle -->
+        <p class="text-body-2 grey--text text--lighten-3 mt-2" v-html="state.subtitle"></p>
       </v-card-title>
 
       <!-- Body: dynamic content blocks -->
@@ -43,7 +44,8 @@
             </v-chip>
           </div>
           <div class="text-h6 font-weight-bold mb-1">{{ state.subHeading }}</div>
-          <div class="text-body-2" style="opacity: 0.9;">{{ state.subDetail }}</div>
+          <!-- ✅ Brightened detail -->
+          <div class="text-body-2" style="opacity: 0.95;">{{ state.subDetail }}</div>
           <v-progress-linear
             v-if="state.showDaysBar"
             :value="state.daysPct"
@@ -65,7 +67,7 @@
         >
           <div class="d-flex align-center mb-2">
             <v-icon left small color="blue lighten-2">mdi-store</v-icon>
-            <span class="text-caption font-weight-bold text-uppercase tracking-wide grey--text text--lighten-1">
+            <span class="text-caption font-weight-bold text-uppercase tracking-wide grey--text text--lighten-2">
               Branches
             </span>
           </div>
@@ -74,7 +76,8 @@
               <div class="text-h6 font-weight-bold white--text">
                 {{ branchCount }} / {{ branchLimit }}
               </div>
-              <div class="text-caption grey--text">
+              <!-- ✅ Brightened branch detail -->
+              <div class="text-caption grey--text text--lighten-2">
                 {{ state.branchDetail }}
               </div>
             </div>
@@ -101,8 +104,8 @@
           border="left"
           colored-border
         >
-          <div class="text-body-2 font-weight-bold mb-1">{{ state.featuresTitle }}</div>
-          <ul class="text-body-2 pl-4" style="line-height: 1.7;">
+          <div class="text-body-2 font-weight-bold mb-1 white--text">{{ state.featuresTitle }}</div>
+          <ul class="text-body-2 pl-4 white--text" style="line-height: 1.7; opacity: 0.85;">
             <li v-for="(f, i) in state.features" :key="i">{{ f }}</li>
           </ul>
         </v-alert>
@@ -117,7 +120,8 @@
           colored-border
           elevation="0"
         >
-          <div class="text-body-2">{{ state.warning }}</div>
+          <!-- ✅ Brightened warning text -->
+          <div class="text-body-2 white--text">{{ state.warning }}</div>
         </v-alert>
       </v-card-text>
 
@@ -138,7 +142,7 @@
           block
           large
           text
-          color="grey"
+          color="grey lighten-1"
           class="rounded-xl text-capitalize"
           @click="handleSecondary"
         >
@@ -156,30 +160,21 @@ export default {
   name: 'SubscriptionWelcomeDialog',
 
   props: {
-    // Controls visibility (v-model:show)
-    show: { type: Boolean, default: false },
-    // Subscription payload from /subscriptions/status
-    // Shape: { active, plan, status, trial_ends_at, expires_at, limits: { branches } }
+    value: { type: Boolean, default: false },
     subscription: { type: Object, default: null },
-    // Branch data
     branchCount: { type: Number, default: 0 },
     branchLimit: { type: Number, default: 1 },
-    // Which user scenario — drives which variant to render
-    // 'new_user' | 'trial_ending' | 'trial_expired' | 'sub_due' |
-    // 'sub_expired' | 'branch_limit' | 'active'
     scenario: { type: String, default: 'new_user' },
-    // Optional: business name for personalized copy
     businessName: { type: String, default: '' },
   },
 
   data() {
     return {
-      internalShow: this.show,
+      internalShow: this.value,
     }
   },
 
   computed: {
-    // ── Compute days remaining for trial/sub ──────────────────
     daysRemaining() {
       const sub = this.subscription || {}
       const target =
@@ -194,7 +189,6 @@ export default {
 
     daysPct() {
       if (this.daysRemaining === null) return 0
-      // Assume a 30-day cycle for the progress bar
       return Math.min(100, Math.max(0, (this.daysRemaining / 30) * 100))
     },
 
@@ -213,7 +207,6 @@ export default {
       return map[this.subscription?.plan] || 'Free'
     },
 
-    // ── The full state object — drives the entire dialog ─────
     state() {
       switch (this.scenario) {
         case 'new_user':
@@ -438,11 +431,12 @@ export default {
   },
 
   watch: {
-    show(val) {
+    value(val) {
       this.internalShow = val
     },
     internalShow(val) {
-      this.$emit('update:show', val)
+      this.$emit('input', val)
+      this.$emit('update:value', val)
     },
   },
 
